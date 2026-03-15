@@ -1,0 +1,33 @@
+MERIDIAN INDUSTRIAL GROUP, INC.
+ASO SERVICE AGREEMENT - RIDER C
+SUPPLEMENTAL LABORATORY AND DIAGNOSTIC BENEFIT
+
+Effective Date: January 1, 2023
+Plan Sponsor: Meridian Industrial Group, Inc.
+Plan Administrator: Regional Health Plan, Inc.
+Agreement Reference: ASO-2020-MERIDIAN-001
+
+SECTION 1. SUPPLEMENTAL LABORATORY BENEFIT
+
+1.1 Laboratory Services at Contracted Facilities
+Notwithstanding the standard laboratory fee schedule and facility bundling provisions, claims submitted by Bayou Regional Medical Center (Provider ID: PRV-HOSP-0041) for laboratory services rendered to covered members of the Meridian Industrial Group health plan shall be adjudicated at the facility standard charge master rate, subject to the following maximums:
+
+(a) Comprehensive Metabolic Panel (CPT 80053): maximum allowable $650 per test
+(b) Complete Blood Count with Differential (CPT 85025): maximum allowable $480 per test
+(c) Basic Metabolic Panel (CPT 80048): maximum allowable $520 per test
+
+1.2 Applicable Encounter Types
+This supplemental benefit applies exclusively to emergency department encounters (Revenue Codes 0450-0459) and urgent care encounters (Revenue Code 0516). Routine outpatient laboratory services remain subject to standard fee schedule rates.
+
+1.3 Effective Date and Retroactivity
+This Rider is effective for dates of service on or after January 1, 2023. Claims prior to January 1, 2023 shall be adjudicated under the standard fee schedule. This Rider is NOT retroactive.
+
+1.4 Rationale
+Negotiated to address Meridian Industrial workforce demographics. Bayou Regional Medical Center serves as the primary emergency facility for multiple Meridian plant locations in Harris County.
+
+SECTION 2. AUDIT RIGHTS
+The Plan Administrator retains audit rights on a quarterly basis. Claims exceeding the maximums in Section 1.1 shall be denied and reprocessed.
+
+Executed: November 14, 2022
+Meridian Industrial Group, Inc. - VP Benefits
+Regional Health Plan, Inc. - VP Network Contracts
