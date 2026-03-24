@@ -115,7 +115,7 @@ export default function ReasoningView({ claims, onLeadsReady }) {
             <span style={{ color:'var(--t4)' }}>Initializing...</span>
           )}
           {lines.map((line, i) => (
-            <div key={i} className="monologue-line" style={{ color: i === lines.length-1 ? 'var(--q)' : 'var(--t3)' }}>
+            <div key={i} className="monologue-line" style={{ color: i === lines.length-1 ? 'var(--q)' : 'rgba(238,242,255,0.75)' }}>
               {line}
             </div>
           ))}

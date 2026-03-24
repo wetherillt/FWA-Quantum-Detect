@@ -1,16 +1,77 @@
-import { useState, useRef, useCallback } from 'react'
-import { DEMO_CLAIMS, DEMO_CLAIMS_CSV, CLAIM_COUNT, PROVIDER_COUNT, MEMBER_COUNT } from '../data/claims'
+import { useRef, useState, useCallback } from 'react'
+import { DEMO_CLAIMS } from '../data/claims'
 import Papa from 'papaparse'
 
-function QuantumMark({ size = 48, animate = false }) {
+// Quantum mark — a stylized Q built from interference wave geometry
+function QuantumMark({ size = 64 }) {
+  const s = size
+  const cx = s / 2
+  const cy = s / 2
+  const r = s * 0.38
+
   return (
-    <svg width={size} height={size} viewBox="0 0 48 48" fill="none" style={animate ? { animation:'quantumSpin 3s linear infinite' } : {}}>
-      <rect x="4" y="28" width="9" height="16" rx="2" fill="#00FFC8"/>
-      <rect x="19.5" y="16" width="9" height="28" rx="2" fill="#00FFC8"/>
-      <rect x="35" y="4" width="9" height="40" rx="2" fill="#00FFC8"/>
-      <rect x="4" y="28" width="9" height="16" rx="2" fill="#00FFC8" opacity="0.4"
-        style={{ filter:'blur(4px)' }}/>
+    <svg width={s} height={s} viewBox={`0 0 ${s} ${s}`} fill="none" xmlns="http://www.w3.org/2000/svg">
+      <defs>
+        <radialGradient id="qglow" cx="50%" cy="50%" r="50%">
+          <stop offset="0%" stopColor="#00FFC8" stopOpacity="0.18"/>
+          <stop offset="100%" stopColor="#00FFC8" stopOpacity="0"/>
+        </radialGradient>
+        <filter id="qblur">
+          <feGaussianBlur stdDeviation="1.5" result="blur"/>
+          <feComposite in="SourceGraphic" in2="blur" operator="over"/>
+        </filter>
+      </defs>
+
+      {/* Outer glow */}
+      <circle cx={cx} cy={cy} r={r + s*0.12} fill="url(#qglow)"/>
+
+      {/* Orbit ring — dashed */}
+      <circle cx={cx} cy={cy} r={r + s*0.06}
+        stroke="rgba(0,255,200,0.18)" strokeWidth="1"
+        strokeDasharray="4 6" fill="none"/>
+
+      {/* Main ring */}
+      <circle cx={cx} cy={cy} r={r}
+        stroke="#00FFC8" strokeWidth={s*0.035} fill="none"
+        filter="url(qblur)"/>
+
+      {/* Inner ring */}
+      <circle cx={cx} cy={cy} r={r * 0.62}
+        stroke="rgba(0,255,200,0.45)" strokeWidth={s*0.018} fill="none"/>
+
+      {/* Detection planes — 4 bars inside, like the Machinify mark */}
+      <rect x={cx - s*0.18} y={cy - s*0.06} width={s*0.08} height={s*0.16}
+        rx={s*0.014} fill="#00FFC8" opacity="0.9"/>
+      <rect x={cx - s*0.06} y={cy - s*0.12} width={s*0.08} height={s*0.22}
+        rx={s*0.014} fill="#00FFC8"/>
+      <rect x={cx + s*0.06} y={cy - s*0.18} width={s*0.08} height={s*0.28}
+        rx={s*0.014} fill="#00FFC8"/>
+
+      {/* Orbit dot */}
+      <circle cx={cx + r + s*0.06} cy={cy} r={s*0.038}
+        fill="#00FFC8" style={{
+          transformOrigin: `${cx}px ${cy}px`,
+          animation: 'quantumSpin 4s linear infinite'
+        }}/>
+
+      {/* Q tail — the distinguishing mark */}
+      <line x1={cx + r*0.55} y1={cy + r*0.55}
+            x2={cx + r*0.88} y2={cy + r*0.88}
+            stroke="#00FFC8" strokeWidth={s*0.045} strokeLinecap="round"/>
     </svg>
+  )
+}
+
+function MachinifyWordmark() {
+  return (
+    <div style={{ display:'flex', flexDirection:'column', alignItems:'center', gap:4 }}>
+      <div style={{ fontSize:11, fontWeight:600, color:'rgba(238,242,255,0.52)', letterSpacing:'.18em', fontFamily:'var(--font-mono)', textTransform:'uppercase' }}>
+        Machinify
+      </div>
+      <div style={{ fontSize:28, fontWeight:800, color:'rgba(238,242,255,0.97)', fontFamily:'var(--font-display)', letterSpacing:'-.02em', lineHeight:1 }}>
+        Detect
+      </div>
+    </div>
   )
 }
 
@@ -21,11 +82,7 @@ export default function UploadView({ onStart }) {
   const [error, setError] = useState(null)
   const fileRef = useRef()
 
-  const handleFile = useCallback((f) => {
-    if (!f) return
-    setFile(f)
-    setError(null)
-  }, [])
+  const handleFile = useCallback((f) => { if (f) { setFile(f); setError(null) } }, [])
 
   const handleDrop = (e) => {
     e.preventDefault()
@@ -34,16 +91,11 @@ export default function UploadView({ onStart }) {
     if (f) handleFile(f)
   }
 
-  const useDemoData = () => {
-    onStart(DEMO_CLAIMS)
-  }
-
   const parseAndStart = () => {
     if (!file) return
     setParsing(true)
     Papa.parse(file, {
-      header: true,
-      skipEmptyLines: true,
+      header: true, skipEmptyLines: true,
       complete: (results) => {
         if (results.data.length === 0) { setError('No claims found in file.'); setParsing(false); return }
         onStart(results.data)
@@ -52,46 +104,49 @@ export default function UploadView({ onStart }) {
     })
   }
 
-  const downloadSample = () => {
-    const blob = new Blob([DEMO_CLAIMS_CSV], { type: 'text/csv' })
-    const url = URL.createObjectURL(blob)
-    const a = document.createElement('a')
-    a.href = url; a.download = 'quantum_demo_claims.csv'; a.click()
-    URL.revokeObjectURL(url)
-  }
-
   return (
-    <div style={{ minHeight:'100vh', display:'flex', flexDirection:'column', alignItems:'center', justifyContent:'center', padding:'40px 24px', position:'relative', overflow:'hidden' }}
-      className="grid-bg">
+    <div style={{
+      minHeight: '100vh', display: 'flex', flexDirection: 'column',
+      alignItems: 'center', justifyContent: 'center',
+      padding: '40px 24px', position: 'relative', overflow: 'hidden',
+    }} className="grid-bg">
 
-      {/* Background glow */}
-      <div style={{ position:'absolute', top:'20%', left:'50%', transform:'translate(-50%,-50%)', width:600, height:600, borderRadius:'50%', background:'radial-gradient(circle, rgba(0,255,200,0.04) 0%, transparent 70%)', pointerEvents:'none' }} />
+      {/* Deep background glow */}
+      <div style={{
+        position:'absolute', top:'40%', left:'50%',
+        transform:'translate(-50%,-50%)',
+        width:560, height:560, borderRadius:'50%',
+        background:'radial-gradient(circle, rgba(0,255,200,0.05) 0%, transparent 70%)',
+        pointerEvents:'none'
+      }} />
 
-      <div style={{ width:'100%', maxWidth:540, position:'relative', zIndex:1 }} className="fade-up">
+      <div style={{ width:'100%', maxWidth:480, position:'relative', zIndex:1 }} className="fade-up">
 
-        {/* Wordmark */}
-        <div style={{ display:'flex', alignItems:'center', gap:14, marginBottom:48, justifyContent:'center' }}>
-          <QuantumMark size={36} />
-          <div>
-            <div style={{ fontSize:11, fontWeight:600, color:'var(--t4)', letterSpacing:'.12em', fontFamily:'var(--font-mono)', marginBottom:2 }}>MACHINIFY</div>
-            <div style={{ fontSize:22, fontWeight:800, color:'var(--t1)', letterSpacing:'-.02em', fontFamily:'var(--font-display)', lineHeight:1 }}>Detect</div>
+        {/* Identity block */}
+        <div style={{ display:'flex', flexDirection:'column', alignItems:'center', marginBottom:52 }}>
+
+          {/* Quantum mark */}
+          <div style={{ marginBottom:20, animation:'quantumPulse 3s ease-in-out infinite' }}>
+            <QuantumMark size={72} />
           </div>
-          <div style={{ height:32, width:1, background:'var(--border)', margin:'0 4px' }} />
-          <div>
-            <div style={{ fontSize:11, fontWeight:700, color:'var(--q)', letterSpacing:'.1em', fontFamily:'var(--font-mono)', marginBottom:2 }}>QUANTUM</div>
-            <div style={{ fontSize:11, color:'var(--t3)', fontFamily:'var(--font-mono)' }}>v2.0 — DEMO</div>
-          </div>
-        </div>
 
-        {/* Headline */}
-        <div style={{ textAlign:'center', marginBottom:40 }}>
-          <h1 style={{ fontSize:32, fontWeight:800, color:'var(--t1)', fontFamily:'var(--font-display)', letterSpacing:'-.03em', lineHeight:1.15, marginBottom:12 }}>
-            Drop a claims file.<br/>
-            <span style={{ color:'var(--q)' }}>Watch Quantum reason.</span>
-          </h1>
-          <p style={{ fontSize:14, color:'var(--t3)', lineHeight:1.7, maxWidth:400, margin:'0 auto' }}>
-            Quantum analyzes claims across four detection planes — individually, by provider, across the network, and by member — surfacing leads that no single rule could find.
-          </p>
+          {/* Machinify Detect wordmark */}
+          <MachinifyWordmark />
+
+          {/* Powered by Quantum */}
+          <div style={{
+            marginTop:10,
+            display:'flex', alignItems:'center', gap:6,
+            padding:'4px 14px',
+            background:'rgba(0,255,200,0.07)',
+            border:'1px solid rgba(0,255,200,0.2)',
+            borderRadius:20,
+          }}>
+            <div style={{ width:5, height:5, borderRadius:'50%', background:'var(--q)', boxShadow:'0 0 6px var(--q)' }} />
+            <span style={{ fontSize:10, fontWeight:700, color:'var(--q)', letterSpacing:'.12em', fontFamily:'var(--font-mono)' }}>
+              POWERED BY QUANTUM
+            </span>
+          </div>
         </div>
 
         {/* Drop zone */}
@@ -101,74 +156,46 @@ export default function UploadView({ onStart }) {
           onDrop={handleDrop}
           onClick={() => fileRef.current?.click()}
           style={{
-            border: `2px dashed ${dragOver ? 'var(--q)' : file ? 'var(--q-border)' : 'var(--border2)'}`,
-            borderRadius: 12,
-            padding: '36px 24px',
-            textAlign: 'center',
-            cursor: 'pointer',
-            background: dragOver ? 'var(--q-dim)' : file ? 'rgba(0,255,200,0.05)' : 'var(--bg2)',
-            transition: 'all 0.2s',
-            marginBottom: 12,
+            border:`1px dashed ${dragOver ? 'var(--q)' : file ? 'rgba(0,255,200,0.35)' : 'rgba(255,255,255,0.14)'}`,
+            borderRadius:10, padding:'28px 24px', textAlign:'center',
+            cursor:'pointer',
+            background: dragOver ? 'rgba(0,255,200,0.04)' : file ? 'rgba(0,255,200,0.03)' : 'rgba(255,255,255,0.02)',
+            transition:'all 0.2s', marginBottom:10,
           }}
         >
           <input ref={fileRef} type="file" accept=".csv" style={{ display:'none' }} onChange={e => handleFile(e.target.files[0])} />
           {file ? (
             <div>
-              <div style={{ fontSize:24, marginBottom:8 }}>📄</div>
-              <div style={{ fontSize:13, fontWeight:600, color:'var(--q)', marginBottom:4 }}>{file.name}</div>
-              <div style={{ fontSize:11, color:'var(--t3)' }}>{(file.size / 1024).toFixed(1)} KB — ready to analyze</div>
+              <div style={{ fontSize:20, marginBottom:6 }}>📄</div>
+              <div style={{ fontSize:13, fontWeight:600, color:'var(--q)', marginBottom:2 }}>{file.name}</div>
+              <div style={{ fontSize:11, color:'rgba(238,242,255,0.55)' }}>{(file.size / 1024).toFixed(1)} KB</div>
             </div>
           ) : (
             <div>
-              <div style={{ fontSize:32, marginBottom:10, opacity:0.4 }}>⬡</div>
-              <div style={{ fontSize:13, fontWeight:600, color:'var(--t2)', marginBottom:4 }}>Drop a claims CSV here</div>
-              <div style={{ fontSize:11, color:'var(--t4)' }}>or click to browse</div>
+              <div style={{ fontSize:11, fontWeight:500, color:'rgba(238,242,255,0.65)', marginBottom:2 }}>Drop a claims CSV here</div>
+              <div style={{ fontSize:10, color:'rgba(238,242,255,0.42)' }}>or click to browse</div>
             </div>
           )}
         </div>
 
-        {error && <div style={{ fontSize:11, color:'var(--red)', marginBottom:12, textAlign:'center' }}>{error}</div>}
+        {error && <div style={{ fontSize:11, color:'var(--red)', marginBottom:10, textAlign:'center' }}>{error}</div>}
 
-        {/* Actions */}
-        <div style={{ display:'flex', gap:8, marginBottom:24 }}>
+        {/* CTA */}
+        <div style={{ display:'flex', gap:8 }}>
           {file ? (
-            <button className="btn-primary" style={{ flex:1, justifyContent:'center', fontSize:13, padding:'11px' }} onClick={parseAndStart} disabled={parsing}>
-              {parsing ? '⬡ Parsing...' : '⬡ Begin Quantum Analysis'}
-            </button>
+            <>
+              <button className="btn-primary" style={{ flex:1, justifyContent:'center', fontSize:13, padding:'13px' }} onClick={parseAndStart} disabled={parsing}>
+                {parsing ? '⬡ Parsing...' : '⬡ Begin Analysis →'}
+              </button>
+              <button className="btn" style={{ fontSize:11 }} onClick={() => setFile(null)}>Clear</button>
+            </>
           ) : (
-            <button className="btn-primary" style={{ flex:1, justifyContent:'center', fontSize:13, padding:'11px' }} onClick={useDemoData}>
-              ⬡ Use Demo Dataset ({CLAIM_COUNT} claims)
+            <button className="btn-primary" style={{ flex:1, justifyContent:'center', fontSize:13, padding:'13px' }} onClick={() => onStart(DEMO_CLAIMS)}>
+              ⬡ Begin Analysis →
             </button>
           )}
-          {file && (
-            <button className="btn" onClick={() => setFile(null)}>Clear</button>
-          )}
         </div>
 
-        {/* Demo dataset info */}
-        <div style={{ background:'var(--bg2)', border:'1px solid var(--border)', borderRadius:10, padding:'14px 18px', marginBottom:16 }}>
-          <div style={{ fontSize:10, fontWeight:700, color:'var(--q)', letterSpacing:'.1em', marginBottom:8, fontFamily:'var(--font-mono)' }}>DEMO DATASET — FABRICATED DATA</div>
-          <div style={{ display:'flex', gap:20, marginBottom:10 }}>
-            {[{l:'Claims',v:CLAIM_COUNT},{l:'Providers',v:PROVIDER_COUNT},{l:'Members',v:MEMBER_COUNT},{l:'Plan Types',v:3}].map(s=>(
-              <div key={s.l}>
-                <div style={{ fontSize:18, fontWeight:800, fontFamily:'var(--font-mono)', color:'var(--t1)', lineHeight:1 }}>{s.v}</div>
-                <div style={{ fontSize:9, color:'var(--t4)', marginTop:2, letterSpacing:'.06em' }}>{s.l.toUpperCase()}</div>
-              </div>
-            ))}
-          </div>
-          <div style={{ fontSize:11, color:'var(--t3)', lineHeight:1.6 }}>
-            Includes Commercial FI, ASO (Meridian Industrial), and Medicare Advantage claims. Four embedded scenarios including one false positive that Quantum will surface and you can resolve by uploading a document.
-          </div>
-          <button className="btn" style={{ marginTop:10, fontSize:10 }} onClick={downloadSample}>↓ Download sample CSV</button>
-        </div>
-
-        {/* Quantum hint */}
-        <div style={{ display:'flex', gap:8, padding:'12px 14px', background:'rgba(0,255,200,0.05)', border:'1px solid var(--q-border)', borderRadius:8 }}>
-          <div className="q-dot" style={{ flexShrink:0, marginTop:4 }} />
-          <p style={{ fontSize:11, color:'var(--t3)', lineHeight:1.65 }}>
-            Quantum will analyze across four detection planes. Expect 30–90 seconds of genuine reasoning. The pause is the proof — this is real-time analysis, not a cached result.
-          </p>
-        </div>
       </div>
     </div>
   )

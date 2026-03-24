@@ -31,10 +31,10 @@
   --violet-dim: rgba(167,139,250,0.12);
   --violet-border: rgba(167,139,250,0.28);
 
-  --t1: #EEF2FF;
-  --t2: rgba(238,242,255,0.72);
-  --t3: rgba(238,242,255,0.42);
-  --t4: rgba(238,242,255,0.22);
+  --t1: rgba(238,242,255,0.97);
+  --t2: rgba(238,242,255,0.82);
+  --t3: rgba(238,242,255,0.65);
+  --t4: rgba(238,242,255,0.52);
 
   --font-display: 'Syne', sans-serif;
   --font-body: 'DM Sans', sans-serif;
