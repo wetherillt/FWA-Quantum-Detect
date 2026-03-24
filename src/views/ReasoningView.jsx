@@ -39,7 +39,7 @@ function QuantumSpinner({ size = 72 }) {
   )
 }
 
-export default function ReasoningView({ claims, onLeadsReady }) {
+export default function ReasoningView({ claims, sessionId, onLeadsReady }) {
   const [lines, setLines] = useState([])
   const [leads, setLeads] = useState([])
   const [done, setDone] = useState(false)
@@ -73,11 +73,11 @@ export default function ReasoningView({ claims, onLeadsReady }) {
 
     runQuantumPipeline(claims, addFragment, (lead, idx) => {
       onLeadReady(lead, idx)
-    }).then(allLeads => {
+    }, sessionId).then(allLeads => {
       allLeadsRef.current = allLeads
       setTimeout(() => setDone(true), 1500)
     })
-  }, [])
+  }, [claims, sessionId])
 
   const PLANE_COLORS = {
     AGGREGATE_PATTERN:'#FF6B35', CHARGE_ANOMALY:'#4D9EFF',

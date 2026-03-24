@@ -29,7 +29,7 @@ export default function App() {
     return <UploadView onStart={(c) => { setClaims(c); go('reasoning') }} />
 
   if (screen === 'reasoning')
-    return <ReasoningView claims={claims} onLeadsReady={(l) => { setLeads(l); go('leads') }} />
+    return <ReasoningView claims={claims} sessionId={sessionId} onLeadsReady={(l) => { setLeads(l); go('leads') }} />
 
   if (screen === 'leads')
     return (

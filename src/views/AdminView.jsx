@@ -281,7 +281,11 @@ export default function AdminView({ onBack }) {
     if (!proposal) return
 
     if (proposal.type === 'PROMPT' && proposal.standingInstruction) {
-      const newSC = createStandingInstruction(proposal.standingInstruction, selectedSession?.sessionId)
+      const newSC = createStandingInstruction(
+        proposal.standingInstruction,
+        selectedSession?.sessionId,
+        proposal.specialist || null  // specialist field for per-domain standing context
+      )
       const updated = [...standingContext, newSC]
       setStandingContext(updated)
       await saveStandingContext(updated)
@@ -451,6 +455,25 @@ export default function AdminView({ onBack }) {
         </div>
 
         <div style={{ flex:1, overflowY:'auto', padding:'24px 28px' }} className="fade-up">
+
+          {/* HIGH priority auditor findings banner */}
+          {selectedSession.auditorFindings?.priority === 'HIGH' &&
+           selectedSession.auditorFindings.openingBriefGaps?.length > 0 && (
+            <div style={{
+              background:'rgba(255,64,96,0.08)', border:'1px solid rgba(255,64,96,0.3)',
+              borderRadius:8, padding:'14px 18px', marginBottom:16
+            }}>
+              <div style={{ fontSize:9, fontWeight:700, color:'var(--red)', letterSpacing:'.1em',
+                marginBottom:6 }}>⚠ AUDITOR — HIGH PRIORITY</div>
+              <ul style={{ margin:0, paddingLeft:20 }}>
+                {selectedSession.auditorFindings.openingBriefGaps.map((g, i) => (
+                  <li key={i} style={{ fontSize:12, color:'rgba(238,242,255,0.82)',
+                    marginBottom:4 }}>{g.gap}</li>
+                ))}
+              </ul>
+            </div>
+          )}
+
           <div style={{ fontSize:9, fontWeight:700, color:'rgba(238,242,255,0.65)', letterSpacing:'.1em', fontFamily:'var(--font-mono)', marginBottom:14 }}>
             LEADS{selectedSession.isDemo ? '' : ' — CLICK TO ANNOTATE'}
           </div>
@@ -646,7 +669,12 @@ export default function AdminView({ onBack }) {
                 return (
                   <div key={sc.id} style={{ background:'#0e1420', border:`1px solid ${isExpiring?'rgba(255,176,32,0.3)':'rgba(255,255,255,0.08)'}`, borderLeft:`3px solid ${isExpiring?'var(--amber)':'var(--q)'}`, borderRadius:'0 8px 8px 0', padding:'14px 18px', marginBottom:8 }}>
                     <div style={{ display:'flex', justifyContent:'space-between', alignItems:'center', marginBottom:8 }}>
-                      <span style={{ fontSize:9, fontFamily:'var(--font-mono)', color:'rgba(238,242,255,0.55)' }}>{sc.id} · Added {new Date(sc.addedAt).toLocaleDateString()}</span>
+                      <div style={{ display:'flex', gap:8, alignItems:'center' }}>
+                        <span style={{ fontSize:9, fontFamily:'var(--font-mono)', color:'rgba(238,242,255,0.55)' }}>{sc.id} · Added {new Date(sc.addedAt).toLocaleDateString()}</span>
+                        {sc.specialist && (
+                          <span style={{ fontSize:8, fontWeight:700, color:'var(--q)', background:'rgba(0,255,200,0.1)', border:'1px solid rgba(0,255,200,0.25)', padding:'1px 6px', borderRadius:3 }}>{sc.specialist}</span>
+                        )}
+                      </div>
                       <div style={{ display:'flex', gap:8, alignItems:'center' }}>
                         {isExpiring && <span style={{ fontSize:9, color:'var(--amber)', fontFamily:'var(--font-mono)', fontWeight:700 }}>⚠ REVIEW DUE</span>}
                         <span style={{ fontSize:9, color:'rgba(238,242,255,0.65)' }}>Review by {new Date(sc.reviewBy).toLocaleDateString()}</span>

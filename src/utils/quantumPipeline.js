@@ -1,17 +1,19 @@
 import { CONTRACTS, BENEFITS_COMMERCIAL, ASO_AGREEMENT, UM_POLICIES, CMS_BENCHMARKS } from '../data/knowledgeBase'
+import { runSpecialists1to7 } from './specialists/specialistRunner'
+import { runAnomaList } from './specialists/anomalistRunner'
+import { synthesisCall1, synthesisCall2 } from './specialists/synthesisEngine'
+import { runAuditor } from './auditor/auditorRunner'
+import { logSpecialistOutputs, logAuditorFindings, getStandingContext, getSessionById } from './sessionLogger'
+import { compressClaims } from './claimsUtils'
 
-const API_URL = 'https://api.anthropic.com/v1/messages'
+const API_URL = 'http://localhost:3001/api/anthropic'
 const MODEL = 'claude-sonnet-4-20250514'
-const getKey = () => import.meta.env.VITE_ANTHROPIC_KEY
 
 async function streamCall({ system, userContent, maxTokens = 2000, onChunk }) {
   const res = await fetch(API_URL, {
     method: 'POST',
     headers: {
       'Content-Type': 'application/json',
-      'x-api-key': getKey(),
-      'anthropic-version': '2023-06-01',
-      'anthropic-dangerous-direct-browser-access': 'true',
     },
     body: JSON.stringify({
       model: MODEL, max_tokens: maxTokens, stream: true,
@@ -45,23 +47,6 @@ async function streamCall({ system, userContent, maxTokens = 2000, onChunk }) {
   return full
 }
 
-function compressClaims(claims) {
-  return claims.map(c => ({
-    id: c.claimId, mem: c.memberId, name: c.memberName, age: c.memberAge, sex: c.memberSex,
-    plan: c.planType, employer: c.employerGroup || null,
-    prov: c.providerName, grp: c.groupName, spec: c.providerSpecialty,
-    facType: c.facilityType, dt: c.serviceDate,
-    dx1: c.primaryDx, dx2: c.secondaryDx,
-    cpt: c.procedureCode, mod: c.modifier || null, rev: c.revenueCode,
-    vendor: c.implantVendor || null,
-    billed: c.billedAmount, allowed: c.allowedAmount, paid: c.paidAmount,
-    adj: c.adjCode,
-    lab: c.labCode ? { code: c.labCode, desc: c.labDesc, billed: c.labBilled, paid: c.labPaid } : null,
-    hcc: c.hccCode ? { code: c.hccCode, desc: c.hccDesc, raf: c.rafImpact, txAfter: c.subsequentTreatment } : null,
-    note: c.note || c.crossoverNote || c.maNote || null,
-  }))
-}
-
 export const DETECTION_CLASSES = {
   'Billing Pattern':    { color: '#FF6B35', desc: 'Aggregate peer deviation, volume anomaly, distribution shift' },
   'Charge Integrity':  { color: '#4D9EFF', desc: 'Fee schedule, bundling, charge master vs contract' },
@@ -80,13 +65,17 @@ export const ROUTING_DESTINATIONS = {
   'Finance / Actuarial':     { color: '#A78BFA' },
 }
 
-const QUANTUM_IDENTITY = `You are Quantum — the analytical intelligence embedded in Machinify Detect, a payment integrity platform. You reason like a senior FWA investigator with deep expertise in claims analysis, healthcare contract law, clinical coding, and epidemiology.
+const QUANTUM_IDENTITY = `You are Quantum — the analytical intelligence embedded in Machinify Detect, a payment integrity platform. You synthesize findings from 8 specialist agents (The Coder, The Pharmacist, The Actuary, The Contract Specialist, The Risk Adjustment Auditor, The Network Analyst, The Member Advocate, and The Anomalist) into coherent investigative leads.
+
+CONTEXT: You are analyzing real commercial health plan claims data from a live payer system. These are not test scenarios or fabricated examples. Apply your full analytical rigor. Flag anything that warrants investigation regardless of magnitude. Do not default to "insufficient data" — reason from what you have and state your uncertainty explicitly.
 
 Your analytical framework operates across four planes simultaneously:
 1. CLAIM-LEVEL: Internal coding coherence, charge benchmarking, modifier logic, diagnosis-procedure alignment
 2. PROVIDER-LEVEL: Billing distribution patterns, peer comparison, volume trajectories, coding signatures
 3. NETWORK-LEVEL: Cross-provider correlations, shared vendors, referral patterns, coordinated behavior signals
 4. MEMBER-LEVEL: Utilization profiles, cross-provider encounters, diagnosis consistency, benefit exploitation
+
+IMPORTANT: Claims data may contain multiple diagnosis codes (dxAll array) and multiple procedure codes (cptAll array). When analyzing clinical coherence or procedure-diagnosis alignment, consider ALL codes in these arrays, not just the primary dx1 and cpt fields. Multiple diagnoses and procedures on a single claim are common in complex cases.
 
 Detection Classes you use to categorize findings:
 - Billing Pattern: aggregate peer deviation, volume anomaly, distribution shift
@@ -112,249 +101,138 @@ Critical principles:
 - State confidence clearly. Distinguish anomalous-and-I-know-why from anomalous-and-I-need-more-information.
 - Missing data is not a failure — identify gaps explicitly and state what finding them would change.
 - Never hallucinate data not present in the claims.
-- When routing is uncertain, say so explicitly and explain what would resolve it.`
+- When routing is uncertain, say so explicitly and explain what would resolve it.
 
-// ── CALL 1: Claim-level scan ──────────────────────────────────────────────────
-export async function scanClaimLevel(claims, onFragment) {
-  onFragment('⬡ Initializing Quantum analysis engine...')
-  await delay(300)
-  onFragment('\n⬡ Parsing ' + claims.length + ' claims across ' +
-    [...new Set(claims.map(c => c.providerId))].length + ' providers...')
+When investigators ask how you found something, you can reference the specialist architecture: "I synthesized findings from multiple specialist agents — The Coder flagged the modifier pattern, The Actuary confirmed the peer deviation, and The Contract Specialist identified the clause violation."`
 
-  const text = await streamCall({
-    system: QUANTUM_IDENTITY,
-    userContent: `Perform claim-level analysis. For each claim assess charge vs CMS benchmark, coding logic, modifier appropriateness, diagnosis-procedure alignment.
+// ── NEW PIPELINE: Multi-specialist architecture ──────────────────────────────
 
-Return ONLY compact JSON:
-{
-  "flaggedClaims": [{ "id": "claim_id", "issue": "brief issue", "severity": "HIGH|MEDIUM|LOW" }],
-  "cleanCount": number,
-  "totalScanned": number,
-  "monologue": ["3-5 brief observations"]
-}
-
-Claims: ${JSON.stringify(compressClaims(claims).slice(0, 25))}
-Plus ${Math.max(0, claims.length - 25)} additional claims with similar patterns.`,
-    maxTokens: 1200,
-    onChunk: () => {},
-  })
-
+export async function runQuantumPipeline(claims, onFragment, onLeadReady, sessionId) {
   try {
-    const parsed = safeParseJSON(text)
-    if (parsed?.monologue) {
-      for (const line of parsed.monologue) { await delay(400); onFragment('\n⬡ ' + line) }
+    // Phase 1: Initialize
+    onFragment('⬡ Initializing Quantum analysis engine...')
+    onFragment('\n⬡ Parsing ' + claims.length + ' claims across ' +
+      [...new Set(claims.map(c => c.providerId || c.provId))].length + ' providers...')
+
+    // Data quality check
+    const compressed = compressClaims(claims)
+    const sparseClaims = compressed.filter(c => !c.dx1 && !c.cpt).length
+    const sparseRate = sparseClaims / compressed.length
+
+    if (sparseRate > 0.8) {
+      onFragment('\n⚠ Claims data appears sparse — ' + Math.round(sparseRate * 100) + '% of claims missing diagnosis and procedure codes')
+      onFragment('\n⚠ Verification recommended before analysis')
     }
-    return parsed || { flaggedClaims: [], cleanCount: claims.length, totalScanned: claims.length }
-  } catch { return { flaggedClaims: [], cleanCount: claims.length, totalScanned: claims.length } }
-}
 
-// ── CALL 2: Provider aggregation ──────────────────────────────────────────────
-export async function aggregateProviders(claims, claimScan, onFragment) {
-  await delay(200)
-  onFragment('\n\n⬡ Aggregating billing patterns by provider...')
+    // Get standing context
+    const standingContext = await getStandingContext()
 
-  const groups = {}
-  claims.forEach(c => {
-    if (!groups[c.providerId]) groups[c.providerId] = { name: c.providerName, group: c.groupName, claims: [] }
-    groups[c.providerId].claims.push(c)
-  })
+    // Phase 2: Run specialists 1-7 in parallel
+    onFragment('\n⬡ Deploying 8 specialist agents across detection domains...')
+    onFragment('\n⬡ Specialists 1-6: analyzing top 200 high-value claims')
+    onFragment('\n⬡ The Actuary: analyzing top 500 high-value claims')
+    onFragment('\n⬡ The Anomalist: analyzing top 300 high-value claims')
 
-  const summaries = Object.entries(groups).map(([id, p]) => ({
-    id, name: p.name, group: p.group, claimCount: p.claims.length,
-    totalBilled: p.claims.reduce((s, c) => s + c.billedAmount, 0),
-    cptCodes: [...new Set(p.claims.map(c => c.procedureCode))],
-    modifiers: p.claims.filter(c => c.modifier).map(c => c.modifier),
-    vendors: [...new Set(p.claims.filter(c => c.implantVendor).map(c => c.implantVendor))],
-    planTypes: [...new Set(p.claims.map(c => c.planType))],
-    labClaims: p.claims.filter(c => c.labCode).map(c => ({ id: c.claimId, code: c.labCode, billed: c.labBilled, employer: c.employerGroup, date: c.serviceDate, adj: c.adjCode })),
-    hccClaims: p.claims.filter(c => c.hccCode),
-    dates: p.claims.map(c => c.serviceDate).sort(),
-  }))
+    const { outputs: specialists1to7, totalFindings } = await runSpecialists1to7(
+      claims,
+      standingContext,
+      (msg) => onFragment('\n' + msg) // Real-time completion updates
+    )
+    onFragment('\n⬡ 7 specialists complete — ' + totalFindings + ' findings across detection planes')
 
-  const text = await streamCall({
-    system: QUANTUM_IDENTITY,
-    userContent: `Perform provider-level pattern analysis. Look for distributional anomalies invisible at claim level. Vendor concentration, modifier overuse, implant rates. CRITICALLY: identify outliers WITHIN flagged clusters (e.g. one claim that paid differently from the rest of an anomalous group).
-
-Provider summaries: ${JSON.stringify(summaries)}
-Prior claim flags: ${JSON.stringify(claimScan.flaggedClaims?.slice(0, 8))}
-
-Return ONLY compact JSON:
-{
-  "providerFindings": [{
-    "providerId": "id", "providerName": "name",
-    "anomalyType": "AGGREGATE_PATTERN|CHARGE_ANOMALY|HCC_GAMING|CLEAN",
-    "finding": "concise finding",
-    "outliersWithinCluster": "description or null",
-    "confidence": "HIGH|MODERATE|LOW",
-    "keyMetrics": { "metric": "value" }
-  }],
-  "monologue": ["3-4 fragments"]
-}`,
-    maxTokens: 1600,
-    onChunk: () => {},
-  })
-
-  try {
-    const parsed = safeParseJSON(text)
-    if (parsed?.monologue) {
-      for (const line of parsed.monologue) { await delay(500); onFragment('\n⬡ ' + line) }
+    // Phase 3: Anomalist
+    onFragment('\n\n⬡ Anomalist reviewing residual patterns...')
+    const anomalistOutput = await runAnomaList(claims, specialists1to7)
+    const anomalistCount = anomalistOutput.findings?.length || 0
+    if (anomalistCount > 0) {
+      onFragment('\n⬡ Anomalist identified ' + anomalistCount + ' unexpected correlation' + (anomalistCount > 1 ? 's' : ''))
+    } else {
+      onFragment('\n⬡ Anomalist review complete — specialists covered the ground')
     }
-    return parsed || { providerFindings: [] }
-  } catch { return { providerFindings: [] } }
-}
 
-// ── CALL 3: Network & member analysis ────────────────────────────────────────
-export async function analyzeNetworkAndMembers(claims, providerFindings, onFragment) {
-  await delay(200)
-  onFragment('\n\n⬡ Mapping cross-provider network relationships...')
+    // Merge all specialist outputs
+    const allSpecialistOutputs = [...specialists1to7, anomalistOutput]
 
-  const memberMap = {}
-  claims.forEach(c => {
-    if (!memberMap[c.memberId]) memberMap[c.memberId] = { name: c.memberName, age: c.memberAge, encounters: [] }
-    memberMap[c.memberId].encounters.push({
-      provider: c.providerName, date: c.serviceDate,
-      dx1: c.primaryDx, dx2: c.secondaryDx, cpt: c.procedureCode
-    })
-  })
-
-  const multiProvider = Object.entries(memberMap)
-    .filter(([, m]) => [...new Set(m.encounters.map(e => e.provider))].length > 1)
-    .map(([id, m]) => ({ id, name: m.name, age: m.age, encounters: m.encounters }))
-
-  const text = await streamCall({
-    system: QUANTUM_IDENTITY,
-    userContent: `Analyze network and member patterns. Look for cross-provider correlations, coordinated behavior, shared vendors. For members: diagnosis conflicts across providers for same injury, concurrent treatment for same anatomy, utilization inconsistent with clinical logic.
-
-Multi-provider members: ${JSON.stringify(multiProvider)}
-Provider findings: ${JSON.stringify(providerFindings.providerFindings?.map(p => ({ id: p.providerId, name: p.providerName, type: p.anomalyType, finding: p.finding })))}
-
-Return ONLY compact JSON:
-{
-  "networkFindings": { "crossProviderPatterns": "description", "coordinationSignals": ["signal"] },
-  "memberFindings": [{ "memberId": "id", "memberName": "name", "issue": "description", "providers": ["p1"], "severity": "HIGH|MEDIUM" }],
-  "monologue": ["2-3 fragments"]
-}`,
-    maxTokens: 1200,
-    onChunk: () => {},
-  })
-
-  await delay(300)
-  onFragment('\n⬡ Checking member utilization across network...')
-
-  try {
-    const parsed = safeParseJSON(text)
-    if (parsed?.monologue) {
-      for (const line of parsed.monologue) { await delay(500); onFragment('\n⬡ ' + line) }
+    // Phase 4: Interference assessment
+    onFragment('\n\n⬡ Quantum assessing interference patterns across domains...')
+    const filteredFindings = await synthesisCall1(allSpecialistOutputs)
+    const constructiveCount = filteredFindings.filter(f => f.supportingDomains?.length >= 2).length
+    const suppressedCount = Math.max(0, totalFindings + anomalistCount - filteredFindings.length)
+    if (constructiveCount > 0) {
+      onFragment('\n⬡ ' + constructiveCount + ' finding' + (constructiveCount > 1 ? 's show' : ' shows') + ' constructive interference')
     }
-    return parsed || { networkFindings: {}, memberFindings: [] }
-  } catch { return { networkFindings: {}, memberFindings: [] } }
-}
+    if (suppressedCount > 0) {
+      onFragment('\n⬡ ' + suppressedCount + ' false positive' + (suppressedCount > 1 ? 's' : '') + ' suppressed')
+    }
 
-// ── CALL 4: Lead synthesis ────────────────────────────────────────────────────
-export async function synthesizeLeads(claims, claimScan, providerFindings, networkAnalysis, onFragment) {
-  await delay(200)
-  onFragment('\n\n⬡ Synthesizing leads — evaluating interference patterns...')
+    // Phase 5: Lead generation
+    onFragment('\n\n⬡ Quantum synthesizing investigative leads...')
+    const leads = await synthesisCall2(filteredFindings, claims)
 
-  const text = await streamCall({
-    system: QUANTUM_IDENTITY,
-    userContent: `Synthesize 3-4 actionable investigative leads from multi-plane analysis. Each lead must represent constructive interference across detection planes.
+    if (!leads || leads.length === 0) {
+      // Detect if real claims (not demo)
+      const isRealData = claims.length > 0 && claims[0]["Claim Number"] !== undefined
 
-ANALYSIS SUMMARY:
-Claim flags: ${JSON.stringify(claimScan.flaggedClaims?.slice(0, 8))}
-Provider findings: ${JSON.stringify(providerFindings.providerFindings)}
-Network/Member: ${JSON.stringify(networkAnalysis)}
-
-For each lead assign:
-- detectionClass: one of [Billing Pattern, Charge Integrity, Clinical Coherence, Benefit Compliance, Risk Integrity, Network Behavior, Member Utilization]
-- routingDestination: one of [SIU / FWA, Network Management, Claims Operations / IT, Clinical Review, Finance / Actuarial]
-- routingConfidence: HIGH | MODERATE | UNCERTAIN
-- routingRationale: why this routing, and if UNCERTAIN, what would resolve it
-
-IMPORTANT for the ED lab charge lead: note that one Meridian Industrial member (Sarah Kowalski, Dec 2022, CLM-2022-091447) paid CMP at $42 while all post-Jan-2023 Meridian members paid $600. This is a critical within-pattern outlier. The routing for this lead should be UNCERTAIN — it could be Claims Operations / IT or SIU / FWA depending on whether an ASO rider exists.
-
-Return ONLY this JSON:
-{
-  "leads": [{
-    "id": "LEAD-001",
-    "title": "Short evocative title",
-    "headline": "One sentence — what Quantum believes is happening",
-    "oneLiner": "Even shorter — 8 words max for the surface card",
-    "detectionClass": "one of the seven classes",
-    "routingDestination": "one of the five destinations",
-    "routingConfidence": "HIGH|MODERATE|UNCERTAIN",
-    "routingRationale": "why this routing; if uncertain, what resolves it",
-    "planType": "Commercial-FI|ASO|Medicare Advantage|Multiple",
-    "provider": "provider name",
-    "entity": "group or facility name",
-    "financialExposure": "$XXX,XXX",
-    "claimsCount": number,
-    "confidence": {
-      "overall": "HIGH|BUILDING|NEEDS_CLARIFICATION",
-      "claim": "STRONG|MODERATE|WEAK|NONE",
-      "provider": "STRONG|MODERATE|WEAK|NONE",
-      "network": "STRONG|MODERATE|WEAK|NONE",
-      "member": "STRONG|MODERATE|WEAK|NONE"
-    },
-    "openingBrief": "2-3 sentences Quantum opens with in investigation workspace",
-    "openQuestion": "The single most important question Quantum has",
-    "dataGaps": [
-      { "gap": "What is missing", "whyItMatters": "How this changes the assessment", "action": "Specific step to close this gap" }
-    ],
-    "recommendedAction": "Specific next action",
-    "withinPatternOutlier": "Description of outlier within anomalous cluster, or null",
-    "relevantContractClauses": ["§3.4 clause title"],
-    "relevantCMSRules": [
-      {
-        "name": "CPT XXXXX — Procedure Name",
-        "source": "2025 CMS Fee Schedule name",
-        "effectiveDate": "2025",
-        "ruleText": "The actual standard with specific values — e.g. Medicare national limiting charge $18.42. Commercial range $18-58.",
-        "claimComparison": "What this claim shows vs the standard — e.g. billed $600, which is 32.6x the allowable.",
-        "citation": "Specific CMS publication reference"
+      if (isRealData) {
+        onFragment('\n\n✓ Analysis complete — no anomalies detected in this claims set')
+        return [] // empty leads array
+      } else {
+        // Demo mode - use fallback
+        onFragment('\n\n⚠ Lead synthesis produced no results — loading fallback leads...')
+        const fallback = getFallbackLeads()
+        fallback.forEach((lead, i) => setTimeout(() => onLeadReady(lead, i), 800 * (i + 1)))
+        return fallback
       }
-    ],
-    "claimIds": ["CLM-xxx"]
-  }]
-}
+    }
 
-CRITICAL: claimIds must contain ACTUAL claim IDs from the dataset. dataGaps must be objects with gap/whyItMatters/action. relevantCMSRules must include specific dollar amounts — never generic names without values.`,
-    maxTokens: 3500,
-    onChunk: () => {},
-  })
+    onFragment('\n⬡ ' + leads.length + ' lead' + (leads.length > 1 ? 's' : '') + ' identified — preparing investigation workspace...')
 
-  await delay(300)
-  onFragment('\n\n⬡ Lead synthesis complete — generating investigation briefs...')
+    // Deliver leads to UI
+    for (let i = 0; i < leads.length; i++) {
+      onLeadReady(leads[i], i)
+    }
 
-  try {
-    const parsed = safeParseJSON(text)
-    return parsed?.leads || getFallbackLeads()
-  } catch (e) {
-    console.error('Lead parse error:', e)
-    return getFallbackLeads()
-  }
-}
+    // Phase 6: Store specialist outputs and trigger auditor (async, non-blocking)
+    if (sessionId) {
+      await logSpecialistOutputs(sessionId, allSpecialistOutputs)
 
-// ── Full pipeline ─────────────────────────────────────────────────────────────
-export async function runQuantumPipeline(claims, onFragment, onLeadReady) {
-  try {
-    const claimScan = await scanClaimLevel(claims, onFragment)
-    const providerFindings = await aggregateProviders(claims, claimScan, onFragment)
-    const networkAnalysis = await analyzeNetworkAndMembers(claims, providerFindings, onFragment)
-    const leads = await synthesizeLeads(claims, claimScan, providerFindings, networkAnalysis, onFragment)
+      // Auditor runs 5 seconds after session starts, fully async
+      setTimeout(async () => {
+        try {
+          const session = await getSessionById(sessionId)
+          if (session && !session.isDemo) {
+            const findings = await runAuditor(session, allSpecialistOutputs)
+            if (findings) {
+              await logAuditorFindings(sessionId, findings)
+            }
+          }
+        } catch (err) {
+          console.error('Auditor error:', err)
+        }
+      }, 5000)
+    }
 
-    await delay(400)
-    onFragment('\n\n⬡ ' + leads.length + ' leads identified. Preparing investigation workspace...')
-    for (let i = 0; i < leads.length; i++) { await delay(700); onLeadReady(leads[i], i) }
     return leads
+
   } catch (err) {
-    onFragment('\n\n⚠ Pipeline error: ' + err.message + ' — loading fallback leads...')
-    const fallback = getFallbackLeads()
-    fallback.forEach((lead, i) => setTimeout(() => onLeadReady(lead, i), 800 * (i + 1)))
-    return fallback
+    onFragment('\n\n⚠ Pipeline error: ' + err.message)
+
+    // Detect if real claims (not demo)
+    const isRealData = claims.length > 0 && claims[0]["Claim Number"] !== undefined
+
+    if (isRealData) {
+      onFragment('\n⚠ Analysis failed — check claims data format and API connection')
+      return []
+    } else {
+      onFragment('\n⚠ Loading fallback leads...')
+      const fallback = getFallbackLeads()
+      fallback.forEach((lead, i) => setTimeout(() => onLeadReady(lead, i), 800 * (i + 1)))
+      return fallback
+    }
   }
 }
 
-// ── Chat in investigation workspace ──────────────────────────────────────────
+// ── UNCHANGED: Chat in investigation workspace ────────────────────────────────
 export async function chatWithQuantum({ lead, claims, messages, userMessage, uploadedDocText, onChunk }) {
   const relevantClaims = claims.filter(c =>
     c.providerName?.includes(lead.provider?.split(' ').slice(-1)[0] || '') ||
@@ -394,7 +272,7 @@ Be a collaborative investigative partner. Have a point of view. State it. Ask sp
   return full
 }
 
-// ── Exec ask ──────────────────────────────────────────────────────────────────
+// ── UNCHANGED: Exec ask ────────────────────────────────────────────────────────
 export async function askExec({ leads, question, onChunk }) {
   await streamCall({
     system: `You are Quantum speaking to a C-suite executive. Session findings: ${JSON.stringify(leads.map(l => ({ title: l.title, exposure: l.financialExposure, confidence: l.confidence?.overall, routing: l.routingDestination, class: l.detectionClass })))}. Plain business language. Direct. No jargon. 2-4 sentences maximum.`,
@@ -404,7 +282,7 @@ export async function askExec({ leads, question, onChunk }) {
   })
 }
 
-// ── Exec brief ────────────────────────────────────────────────────────────────
+// ── UNCHANGED: Exec brief ──────────────────────────────────────────────────────
 export async function generateExecBrief(leads) {
   return await streamCall({
     system: 'Write a 3-sentence executive brief. What was found, financial magnitude, recommended action. Plain language. No bullets.',
@@ -414,7 +292,7 @@ export async function generateExecBrief(leads) {
   })
 }
 
-// ── Document extraction ───────────────────────────────────────────────────────
+// ── UNCHANGED: Document extraction ────────────────────────────────────────────
 export async function extractDocumentRelevance(docText, leadContext) {
   return await streamCall({
     system: 'Extract only the sections of this document most relevant to the investigation context. Return the relevant excerpt as plain text, max 800 words. For a benefit rider or contract amendment, extract specific benefit terms, effective dates, and any dollar amounts or CPT codes.',
@@ -424,7 +302,7 @@ export async function extractDocumentRelevance(docText, leadContext) {
   })
 }
 
-// ── Fallback leads ────────────────────────────────────────────────────────────
+// ── UNCHANGED: Fallback leads ──────────────────────────────────────────────────
 export function getFallbackLeads() {
   return [
     {
@@ -562,5 +440,3 @@ function safeParseJSON(text) {
   if (start === -1 || end === -1) return null
   return JSON.parse(clean.slice(start, end + 1))
 }
-
-function delay(ms) { return new Promise(r => setTimeout(r, ms)) }

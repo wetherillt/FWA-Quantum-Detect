@@ -1,15 +1,11 @@
-const API_URL = 'https://api.anthropic.com/v1/messages'
+const API_URL = 'http://localhost:3001/api/anthropic'
 const MODEL = 'claude-sonnet-4-20250514'
-const getKey = () => import.meta.env.VITE_ANTHROPIC_KEY
 
 async function streamCall({ system, userContent, maxTokens = 1200, onChunk }) {
   const res = await fetch(API_URL, {
     method: 'POST',
     headers: {
       'Content-Type': 'application/json',
-      'x-api-key': getKey(),
-      'anthropic-version': '2023-06-01',
-      'anthropic-dangerous-direct-browser-access': 'true',
     },
     body: JSON.stringify({ model: MODEL, max_tokens: maxTokens, stream: true, system, messages: [{ role: 'user', content: userContent }] }),
   })
@@ -66,9 +62,14 @@ export async function generateAdminSynthesis(sessions, standingContext, onChunk)
   const corpus = buildCorpus(sessions)
   const metrics = computeForAdmin(sessions)
 
+  // Extract HIGH priority auditor findings
+  const highPriorityAudits = sessions
+    .filter(s => s.auditorFindings?.priority === 'HIGH')
+    .map(s => `Session ${s.sessionId}: ${s.auditorFindings.openingBriefGaps?.map(g => g.gap).join('; ') || 'Performance issues'}`)
+
   return await streamCall({
     system: ADMIN_IDENTITY,
-    userContent: `Review the session data and write a 3-sentence weekly briefing. 
+    userContent: `Review the session data and write a 3-sentence weekly briefing.
 
 Lead with what the lead quality tells you about your own detection accuracy — are confidence levels calibrated, are data gaps identified, are routing recommendations appropriate? Then note the most significant pattern you see across sessions. End with one specific question or observation you want to discuss.
 
@@ -79,8 +80,10 @@ SESSIONS:\n${corpus}
 
 STANDING CONTEXT: ${standingContext.filter(s => s.status === 'ACTIVE').map(s => s.text).join(' | ') || 'None'}
 
-KEY METRICS: ${JSON.stringify(metrics)}`,
-    maxTokens: 180,
+KEY METRICS: ${JSON.stringify(metrics)}
+
+${highPriorityAudits.length > 0 ? `\nHIGH PRIORITY AUDITOR FINDINGS:\n${highPriorityAudits.join('\n')}` : ''}`,
+    maxTokens: 200,
     onChunk,
   })
 }
@@ -105,6 +108,11 @@ export async function chatWithAdmin({ sessions, standingContext, messages, userM
 
 // ── Improvement proposals — returned inline in conversation ───────────────────
 export async function generateImprovementProposal(sessions, standingContext, conversationHistory, onChunk) {
+  // Extract auditor recommendations
+  const auditorRecs = sessions
+    .filter(s => s.auditorFindings?.standingContextRecommendations?.length > 0)
+    .flatMap(s => s.auditorFindings.standingContextRecommendations)
+
   const text = await streamCall({
     system: ADMIN_IDENTITY,
     userContent: `Based on the session data and conversation, generate 3-4 specific improvement proposals.
@@ -112,8 +120,10 @@ export async function generateImprovementProposal(sessions, standingContext, con
 Focus on YOUR OWN reasoning gaps — not just UX or data issues. What would make your detection logic sharper?
 
 SESSION DATA: ${buildCorpus(sessions)}
-CURRENT STANDING CONTEXT: ${standingContext.filter(s => s.status === 'ACTIVE').map(s => `[${s.id}] ${s.text}`).join('\n') || 'None'}
+CURRENT STANDING CONTEXT: ${standingContext.filter(s => s.status === 'ACTIVE').map(s => `[${s.id}] ${s.text} (specialist: ${s.specialist || 'all'})`).join('\n') || 'None'}
 RECENT CONVERSATION: ${conversationHistory.slice(-4).map(m => `${m.role}: ${m.content.slice(0, 120)}`).join('\n')}
+
+${auditorRecs.length > 0 ? `\nAUDITOR RECOMMENDATIONS:\n${auditorRecs.map(r => `${r.specialist}: ${r.instruction} (rationale: ${r.rationale})`).join('\n')}` : ''}
 
 Return ONLY valid JSON, no markdown:
 {
@@ -123,13 +133,14 @@ Return ONLY valid JSON, no markdown:
     "title": "Max 8 words",
     "why": "2 sentences — specific evidence from session data",
     "impact": "1 sentence",
-    "standingInstruction": "Exact text to inject into Quantum sessions (PROMPT only, null otherwise)",
+    "standingInstruction": "Exact text to inject (PROMPT only, null otherwise)",
+    "specialist": "The Coder|The Pharmacist|...|null (PROMPT only — which specialist this applies to, null = all)",
     "dataRequest": "What document or data source (DATA only, null otherwise)",
     "uxChange": "Specific interface change (UX only, null otherwise)",
     "sessionEvidence": "Which session IDs support this"
   }]
 }`,
-    maxTokens: 1800,
+    maxTokens: 2000,
     onChunk: onChunk || (() => {}),
   })
 
@@ -141,11 +152,12 @@ Return ONLY valid JSON, no markdown:
 }
 
 // ── Standing context ──────────────────────────────────────────────────────────
-export function createStandingInstruction(text, sourceSessionId) {
+export function createStandingInstruction(text, sourceSessionId, specialist = null) {
   const now = new Date()
   return {
     id: `SC-${Date.now()}`,
     text,
+    specialist,  // null = applies to all specialists, or 'The Coder', 'The Pharmacist', etc.
     sourceSession: sourceSessionId || 'admin-review',
     addedAt: now.toISOString(),
     reviewBy: new Date(now.getTime() + 14 * 86400000).toISOString(),

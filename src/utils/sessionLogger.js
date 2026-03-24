@@ -92,6 +92,29 @@ export async function logLeadOutcome(sessionId, leadId, outcome, routingChangedT
   }))
 }
 
+export async function logSpecialistOutputs(sessionId, outputs) {
+  await upsertLiveSession(sessionId, s => ({ ...s, specialistOutputs: outputs }))
+}
+
+export async function logAuditorFindings(sessionId, findings) {
+  await upsertLiveSession(sessionId, s => ({ ...s, auditorFindings: findings }))
+}
+
+export async function getSessionById(sessionId) {
+  const [live, demo] = await Promise.all([getLiveSessions(), getDemoSessions()])
+  return [...live, ...demo].find(s => s.sessionId === sessionId) || null
+}
+
+export async function getSpecialistOutputs(sessionId) {
+  const session = await getSessionById(sessionId)
+  return session?.specialistOutputs || null
+}
+
+export async function getAuditorFindings(sessionId) {
+  const session = await getSessionById(sessionId)
+  return session?.auditorFindings || null
+}
+
 export function generateSessionId() {
   return `SES-${Date.now()}-${Math.random().toString(36).slice(2,7).toUpperCase()}`
 }
