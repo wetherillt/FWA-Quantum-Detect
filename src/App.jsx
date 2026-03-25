@@ -35,6 +35,7 @@ export default function App() {
     return (
       <LeadSurfaceView
         leads={leads}
+        claims={claims}
         onInvestigate={(lead) => { setActiveLead(lead); go('investigation') }}
         onExec={() => go('exec')}
         onAdmin={() => go('admin')}

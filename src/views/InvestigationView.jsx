@@ -16,6 +16,11 @@ const DC_COLORS = {
 
 // ── Data helpers ──────────────────────────────────────────────────────────────
 
+// Helper to get claim ID regardless of format (demo or CSV)
+function getClaimId(claim) {
+  return claim.claimId || claim["Claim Number"] || claim.id
+}
+
 function getRelevantClaims(lead, allClaims) {
   const KOWALSKI_ID = 'CLM-2022-091447'
   const ids = new Set(lead.claimIds || [])
@@ -24,25 +29,32 @@ function getRelevantClaims(lead, allClaims) {
   if (lead.detectionClass === 'Charge Integrity') ids.add(KOWALSKI_ID)
 
   if (ids.size > 0) {
-    const found = allClaims.filter(c => ids.has(c.claimId))
+    // Check all possible ID fields (demo and CSV formats)
+    const found = allClaims.filter(c =>
+      ids.has(c.claimId) || ids.has(c["Claim Number"]) || ids.has(c.id)
+    )
     if (found.length > 0) {
       // Outlier first so it is immediately visible
       return found.sort((a, b) => {
-        if (a.claimId === KOWALSKI_ID) return -1
-        if (b.claimId === KOWALSKI_ID) return 1
+        if (getClaimId(a) === KOWALSKI_ID) return -1
+        if (getClaimId(b) === KOWALSKI_ID) return 1
         return 0
       })
     }
   }
-  return allClaims.filter(c =>
-    c.providerName?.includes(lead.provider?.split(' ').slice(-1)[0] || '') ||
-    c.groupName?.includes((lead.entity || '').split(' ')[0]) ||
-    (lead.detectionClass === 'Member Utilization' && c.memberId === 'MBR-DavidR') ||
-    (lead.detectionClass === 'Risk Integrity' && c.planType === 'Medicare Advantage') ||
-    (lead.detectionClass === 'Charge Integrity' && c.facilityType === 'Hospital ED') ||
-    (lead.detectionClass === 'Clinical Coherence' && c.providerId === 'PRV-0092B') ||
-    (lead.detectionClass === 'Billing Pattern' && c.providerId === 'PRV-0155')
-  ).slice(0, 14)
+  return allClaims.filter(c => {
+    const provName = c.providerName || c.prov || ''
+    const provId = c.providerId || c.provId || ''
+    return (
+      provName.includes(lead.provider?.split(' ').slice(-1)[0] || '') ||
+      (c.groupName || c.grp || '').includes((lead.entity || '').split(' ')[0]) ||
+      (lead.detectionClass === 'Member Utilization' && (c.memberId || c.mem) === 'MBR-DavidR') ||
+      (lead.detectionClass === 'Risk Integrity' && (c.planType || c.plan) === 'Medicare Advantage') ||
+      (lead.detectionClass === 'Charge Integrity' && (c.facilityType || c.facType) === 'Hospital ED') ||
+      (lead.detectionClass === 'Clinical Coherence' && provId === 'PRV-0092B') ||
+      (lead.detectionClass === 'Billing Pattern' && provId === 'PRV-0155')
+    )
+  }).slice(0, 14)
 }
 
 function getContractSections(lead) {
@@ -133,11 +145,17 @@ function ClaimCard({ claim, lead, isOutlier }) {
   const [expanded, setExpanded] = useState(false)
   const dc = DC_COLORS[lead.detectionClass] || 'var(--t3)'
 
+  // Handle both demo and CSV formats for amounts
+  const labBilledAmount = claim.labBilled || claim.lab?.billed || 0
+  const billedAmount = claim.billedAmount || claim.billed || 0
+  const allowedAmount = claim.allowedAmount || claim.allowed || 0
+  const paidAmount = claim.paidAmount || claim.paid || 0
+
   const flags = []
-  if (claim.labBilled && claim.labBilled > 100) flags.push({ label:`CPT ${claim.labCode} billed`, value:`$${claim.labBilled}`, issue:'CMS benchmark: $18–$42' })
-  if (claim.implantVendor) flags.push({ label:'EIU Vendor', value:claim.implantVendor, issue:'Single vendor — 100% of claims' })
-  if (claim.modifier) flags.push({ label:`Modifier ${claim.modifier}`, value:`CPT ${claim.procedureCode}-${claim.modifier}`, issue:'Applied universally across all claims' })
-  if (claim.hccCode) flags.push({ label:'HCC Added', value:`${claim.hccCode} — ${claim.hccDesc}`, issue:`RAF $${Math.round((claim.rafImpact||0)*5000)}/yr — no prior documentation` })
+  if (labBilledAmount > 100) flags.push({ label:`CPT ${claim.labCode || claim.lab?.code} billed`, value:`$${labBilledAmount}`, issue:'CMS benchmark: $18–$42' })
+  if (claim.implantVendor || claim.vendor) flags.push({ label:'EIU Vendor', value:claim.implantVendor || claim.vendor, issue:'Single vendor — 100% of claims' })
+  if (claim.modifier || claim.mod) flags.push({ label:`Modifier ${claim.modifier || claim.mod}`, value:`CPT ${claim.procedureCode || claim.cpt}-${claim.modifier || claim.mod}`, issue:'Applied universally across all claims' })
+  if (claim.hccCode || claim.hcc?.code) flags.push({ label:'HCC Added', value:`${claim.hccCode || claim.hcc?.code} — ${claim.hccDesc || claim.hcc?.desc}`, issue:`RAF $${Math.round(((claim.rafImpact || claim.hcc?.raf) || 0)*5000)}/yr — no prior documentation` })
 
   return (
     <div style={{
@@ -150,14 +168,14 @@ function ClaimCard({ claim, lead, isOutlier }) {
         {isOutlier && <div style={{ fontSize:8, fontWeight:700, color:'var(--amber)', letterSpacing:'.08em', marginBottom:4, fontFamily:'var(--font-mono)' }}>⚠ OUTLIER WITHIN CLUSTER</div>}
         <div style={{ display:'flex', justifyContent:'space-between', alignItems:'flex-start' }}>
           <div style={{ flex:1, minWidth:0 }}>
-            <div style={{ fontSize:9, fontFamily:'var(--font-mono)', color:'rgba(238,242,255,0.65)', marginBottom:2 }}>{claim.claimId}</div>
-            <div style={{ fontSize:12, fontWeight:600, color:'rgba(238,242,255,0.9)', marginBottom:1 }}>{claim.memberName} · {claim.memberAge}{claim.memberSex} · {claim.serviceDate}</div>
-            <div style={{ fontSize:11, color:'rgba(238,242,255,0.70)' }}>{claim.providerName} · CPT {claim.procedureCode}{claim.modifier?`-${claim.modifier}`:''}</div>
+            <div style={{ fontSize:9, fontFamily:'var(--font-mono)', color:'rgba(238,242,255,0.65)', marginBottom:2 }}>{getClaimId(claim)}</div>
+            <div style={{ fontSize:12, fontWeight:600, color:'rgba(238,242,255,0.9)', marginBottom:1 }}>{claim.memberName || claim.name} · {claim.memberAge || claim.age}{claim.memberSex || claim.sex} · {claim.serviceDate || claim.dt}</div>
+            <div style={{ fontSize:11, color:'rgba(238,242,255,0.70)' }}>{claim.providerName || claim.prov} · CPT {claim.procedureCode || claim.cpt}{(claim.modifier || claim.mod)?`-${claim.modifier || claim.mod}`:''}</div>
           </div>
           <div style={{ textAlign:'right', flexShrink:0, marginLeft:12 }}>
-            <div style={{ fontSize:14, fontWeight:800, fontFamily:'var(--font-mono)', color:flags.length>0?'var(--red)':'rgba(238,242,255,0.7)', lineHeight:1 }}>${claim.billedAmount?.toLocaleString()}</div>
-            {claim.labBilled && <div style={{ fontSize:10, fontFamily:'var(--font-mono)', color:'var(--red)', marginTop:2 }}>Lab: ${claim.labBilled}</div>}
-            <div style={{ fontSize:8, color:claim.adjCode?.includes('FULL')?'rgba(255,64,96,0.7)':'rgba(238,242,255,0.65)', marginTop:2, fontFamily:'var(--font-mono)' }}>{claim.adjCode}</div>
+            <div style={{ fontSize:14, fontWeight:800, fontFamily:'var(--font-mono)', color:flags.length>0?'var(--red)':'rgba(238,242,255,0.7)', lineHeight:1 }}>${billedAmount?.toLocaleString()}</div>
+            {labBilledAmount > 0 && <div style={{ fontSize:10, fontFamily:'var(--font-mono)', color:'var(--red)', marginTop:2 }}>Lab: ${labBilledAmount}</div>}
+            <div style={{ fontSize:8, color:(claim.adjCode || claim.adj)?.includes('FULL')?'rgba(255,64,96,0.7)':'rgba(238,242,255,0.65)', marginTop:2, fontFamily:'var(--font-mono)' }}>{claim.adjCode || claim.adj}</div>
           </div>
         </div>
         {flags.length>0 && (
@@ -173,7 +191,16 @@ function ClaimCard({ claim, lead, isOutlier }) {
       {expanded && (
         <div style={{ borderTop:'1px solid rgba(255,255,255,0.06)', padding:'10px 12px' }}>
           <div style={{ display:'grid', gridTemplateColumns:'1fr 1fr', gap:6, marginBottom:8 }}>
-            {[{l:'Primary Dx',v:claim.primaryDx},{l:'Secondary Dx',v:claim.secondaryDx||'—'},{l:'Revenue Code',v:claim.revenueCode},{l:'Plan Type',v:claim.planType},{l:'Employer',v:claim.employerGroup||'—'},{l:'Auth Status',v:claim.authStatus},{l:'Allowed',v:`$${claim.allowedAmount?.toLocaleString()}`},{l:'Paid',v:`$${claim.paidAmount?.toLocaleString()}`}].map(f=>(
+            {[
+              {l:'Primary Dx',v:claim.primaryDx || claim.dx1},
+              {l:'Secondary Dx',v:claim.secondaryDx || claim.dx2 || '—'},
+              {l:'Revenue Code',v:claim.revenueCode || claim.rev},
+              {l:'Plan Type',v:claim.planType || claim.plan},
+              {l:'Employer',v:claim.employerGroup || claim.employer || '—'},
+              {l:'Auth Status',v:claim.authStatus || '—'},
+              {l:'Allowed',v:`$${allowedAmount?.toLocaleString()}`},
+              {l:'Paid',v:`$${paidAmount?.toLocaleString()}`}
+            ].map(f=>(
               <div key={f.l}>
                 <div style={{ fontSize:8, color:'rgba(238,242,255,0.65)', letterSpacing:'.06em', fontFamily:'var(--font-mono)', marginBottom:1 }}>{f.l.toUpperCase()}</div>
                 <div style={{ fontSize:11, color:'rgba(238,242,255,0.65)', fontFamily:'var(--font-mono)' }}>{f.v}</div>
@@ -186,10 +213,10 @@ function ClaimCard({ claim, lead, isOutlier }) {
               <div style={{ fontSize:11, color:'rgba(238,242,255,0.6)' }}>{f.issue}</div>
             </div>
           ))}
-          {(claim.note||claim.crossoverNote||claim.maNote) && (
+          {(claim.note) && (
             <div style={{ marginTop:6, background:'rgba(255,176,32,0.07)', border:'1px solid rgba(255,176,32,0.2)', borderRadius:6, padding:'7px 10px' }}>
               <div style={{ fontSize:9, color:'var(--amber)', fontWeight:700, marginBottom:2, fontFamily:'var(--font-mono)' }}>NOTE</div>
-              <div style={{ fontSize:11, color:'rgba(238,242,255,0.7)' }}>{claim.note||claim.crossoverNote||claim.maNote}</div>
+              <div style={{ fontSize:11, color:'rgba(238,242,255,0.7)' }}>{claim.note}</div>
             </div>
           )}
         </div>
@@ -433,7 +460,7 @@ export default function InvestigationView({ lead, claims, sessionId, onBack }) {
                   </div>
                 )}
                 {relevantClaims.map((c,i) => (
-                  <ClaimCard key={c.claimId||i} claim={c} lead={lead} isOutlier={c.claimId===outlierClaimId} />
+                  <ClaimCard key={getClaimId(c)||i} claim={c} lead={lead} isOutlier={getClaimId(c)===outlierClaimId} />
                 ))}
               </div>
             )}

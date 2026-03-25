@@ -58,9 +58,12 @@ function PlaneBar({ confidence }) {
   )
 }
 
-export default function LeadSurfaceView({ leads, onInvestigate, onExec, onAdmin }) {
+export default function LeadSurfaceView({ leads, claims, onInvestigate, onExec, onAdmin }) {
   const [filterClass, setFilterClass] = useState('ALL')
   const [filterRouting, setFilterRouting] = useState('ALL')
+
+  // Detect if real CSV data was loaded
+  const isRealData = claims && claims.length > 0 && claims[0]["Claim Number"] !== undefined
 
   const totalExposure = useMemo(() => leads.reduce((sum, l) => {
     const raw = l.financialExposure || '$0'
@@ -121,7 +124,7 @@ export default function LeadSurfaceView({ leads, onInvestigate, onExec, onAdmin 
               {leads.length} leads identified
             </h1>
             <p style={{ fontSize:12, color:'var(--t3)' }}>
-              {leads.reduce((s,l)=>s+(l.claimsCount||0),0)} claims analyzed · {formatExp(totalExposure)} combined exposure
+              {claims?.length || 0} claims analyzed · {formatExp(totalExposure)} combined exposure
             </p>
           </div>
           <div style={{ textAlign:'right' }}>
@@ -129,6 +132,31 @@ export default function LeadSurfaceView({ leads, onInvestigate, onExec, onAdmin 
             <div style={{ fontSize:30, fontWeight:800, fontFamily:'var(--font-mono)', color:'var(--red)', lineHeight:1 }}>{formatExp(totalExposure)}</div>
           </div>
         </div>
+
+        {/* Real data warning banner */}
+        {isRealData && (
+          <div style={{
+            background: 'rgba(255, 176, 32, 0.08)',
+            border: '1px solid rgba(255, 176, 32, 0.3)',
+            borderLeft: '3px solid var(--amber)',
+            borderRadius: '0 8px 8px 0',
+            padding: '12px 16px',
+            marginBottom: 20,
+            display: 'flex',
+            alignItems: 'center',
+            gap: 10
+          }}>
+            <span style={{ fontSize: 16, flexShrink: 0 }}>⚠️</span>
+            <div style={{ flex: 1 }}>
+              <div style={{ fontSize: 11, fontWeight: 700, color: 'var(--amber)', marginBottom: 2, fontFamily: 'var(--font-mono)', letterSpacing: '.06em' }}>
+                REAL CLAIMS DATA LOADED
+              </div>
+              <p style={{ fontSize: 11, color: 'rgba(238,242,255,0.7)', lineHeight: 1.5, margin: 0 }}>
+                Leads generated from real claims data — verify claim display in investigation workspace before action.
+              </p>
+            </div>
+          </div>
+        )}
 
         {/* Filters */}
         <div style={{ display:'flex', gap:10, marginBottom:20, alignItems:'center' }}>
