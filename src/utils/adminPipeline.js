@@ -152,16 +152,34 @@ Return ONLY valid JSON, no markdown:
 }
 
 // ── Standing context ──────────────────────────────────────────────────────────
-export function createStandingInstruction(text, sourceSessionId, specialist = null) {
+export function createStandingInstruction(text, sourceSessionId, specialist = null, sessionCount = 1, sessionEvidence = null, whatChangesWithThis = '') {
   const now = new Date()
   return {
     id: `SC-${Date.now()}`,
     text,
     specialist,  // null = applies to all specialists, or 'The Coder', 'The Pharmacist', etc.
+    sessionCount: sessionCount,  // how many sessions showed this pattern
+    sessionEvidence: sessionEvidence || (sourceSessionId ? [sourceSessionId] : []),  // array of session IDs
+    whatChangesWithThis: whatChangesWithThis,  // describes behavioral change this instruction produces
     sourceSession: sourceSessionId || 'admin-review',
     addedAt: now.toISOString(),
-    reviewBy: new Date(now.getTime() + 14 * 86400000).toISOString(),
+    reviewDate: new Date(now.getTime() + 90 * 86400000).toISOString(),  // 90 days from now
+    approvedBy: 'admin-manual',  // admin identifier
     status: 'ACTIVE',
+  }
+}
+
+export function getExpirationStatus(reviewDate) {
+  const now = new Date()
+  const review = new Date(reviewDate)
+  const daysUntil = Math.ceil((review - now) / (24 * 60 * 60 * 1000))
+
+  if (daysUntil < 0) {
+    return { status: 'EXPIRED', daysOverdue: Math.abs(daysUntil), label: `⛔ EXPIRED — ${Math.abs(daysUntil)} DAYS OVERDUE` }
+  } else if (daysUntil <= 14) {
+    return { status: 'EXPIRING_SOON', daysUntil, label: `⚠ EXPIRES IN ${daysUntil} DAYS` }
+  } else {
+    return { status: 'ACTIVE', daysUntil, label: null }
   }
 }
 

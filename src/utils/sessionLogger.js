@@ -5,6 +5,9 @@
 const DEMO_KEY = 'quantum_sessions_demo'
 const LIVE_KEY = 'quantum_sessions_live'
 const STANDING_KEY = 'quantum_standing_context'
+const ASSESSOR_KEY = 'quantum_assessor_logs'
+const RECOMMENDER_KEY = 'quantum_recommender_findings'
+const RATINGS_KEY = 'quantum_lead_ratings'
 
 async function storageGet(key) {
   try {
@@ -113,6 +116,89 @@ export async function getSpecialistOutputs(sessionId) {
 export async function getAuditorFindings(sessionId) {
   const session = await getSessionById(sessionId)
   return session?.auditorFindings || null
+}
+
+// ── Assessor logs (factual session data) ─────────────────────────────────────
+export async function logAssessorOutput(sessionId, output) {
+  const logs = (await storageGet(ASSESSOR_KEY)) || []
+  logs.unshift({ ...output, sessionId, timestamp: new Date().toISOString() })
+  await storageSet(ASSESSOR_KEY, logs.slice(0, 50)) // keep last 50
+}
+
+export async function getAssessorLogs() {
+  return (await storageGet(ASSESSOR_KEY)) || []
+}
+
+export async function getAssessorLogBySession(sessionId) {
+  const logs = await getAssessorLogs()
+  return logs.find(log => log.sessionId === sessionId) || null
+}
+
+// ── Recommender findings (pattern-based recommendations) ──────────────────────
+export async function logRecommenderFinding(finding) {
+  const findings = (await storageGet(RECOMMENDER_KEY)) || []
+  findings.unshift({ ...finding, generatedAt: new Date().toISOString() })
+  await storageSet(RECOMMENDER_KEY, findings.slice(0, 30)) // keep last 30
+}
+
+export async function getRecommenderFindings() {
+  return (await storageGet(RECOMMENDER_KEY)) || []
+}
+
+// ── Lead quality ratings (ground truth for future training) ───────────────────
+export async function logLeadQualityRating(sessionId, leadId, rating) {
+  // rating schema:
+  // {
+  //   sessionId, leadId, ratedBy, ratedAt,
+  //   openingBriefAccurate: boolean,
+  //   routingAppropriate: boolean,
+  //   confidenceCalibrated: boolean,
+  //   overallRating: "ACCURATE|PARTIALLY_ACCURATE|INACCURATE",
+  //   notes: string
+  // }
+  const ratings = (await storageGet(RATINGS_KEY)) || []
+  const existingIdx = ratings.findIndex(r => r.sessionId === sessionId && r.leadId === leadId)
+
+  const newRating = {
+    sessionId,
+    leadId,
+    ...rating,
+    ratedAt: new Date().toISOString(),
+    ratedBy: rating.ratedBy || 'admin'
+  }
+
+  if (existingIdx !== -1) {
+    ratings[existingIdx] = newRating
+  } else {
+    ratings.unshift(newRating)
+  }
+
+  await storageSet(RATINGS_KEY, ratings.slice(0, 200)) // keep last 200
+}
+
+export async function getLeadRating(sessionId, leadId) {
+  const ratings = (await storageGet(RATINGS_KEY)) || []
+  return ratings.find(r => r.sessionId === sessionId && r.leadId === leadId) || null
+}
+
+export async function getAllRatings() {
+  return (await storageGet(RATINGS_KEY)) || []
+}
+
+export async function getRatingStats() {
+  const ratings = await getAllRatings()
+  const total = ratings.length
+  const accurate = ratings.filter(r => r.overallRating === 'ACCURATE').length
+  const partial = ratings.filter(r => r.overallRating === 'PARTIALLY_ACCURATE').length
+  const inaccurate = ratings.filter(r => r.overallRating === 'INACCURATE').length
+
+  return {
+    total,
+    accurate,
+    partial,
+    inaccurate,
+    accuracyRate: total > 0 ? Math.round((accurate / total) * 100) : 0
+  }
 }
 
 export function generateSessionId() {

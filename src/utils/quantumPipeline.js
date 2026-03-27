@@ -2,8 +2,7 @@ import { CONTRACTS, BENEFITS_COMMERCIAL, ASO_AGREEMENT, UM_POLICIES, CMS_BENCHMA
 import { runSpecialists1to7 } from './specialists/specialistRunner'
 import { runAnomaList } from './specialists/anomalistRunner'
 import { synthesisCall1, synthesisCall2 } from './specialists/synthesisEngine'
-import { runAuditor } from './auditor/auditorRunner'
-import { logSpecialistOutputs, logAuditorFindings, getStandingContext, getSessionById } from './sessionLogger'
+import { logSpecialistOutputs, getStandingContext } from './sessionLogger'
 import { compressClaims } from './claimsUtils'
 
 const API_URL = 'http://localhost:3001/api/anthropic'
@@ -153,9 +152,14 @@ export async function runQuantumPipeline(claims, onFragment, onLeadReady, sessio
     // Merge all specialist outputs
     const allSpecialistOutputs = [...specialists1to7, anomalistOutput]
 
+    // Sort outputs alphabetically by domain for consistency
+    const sortedOutputs = [...allSpecialistOutputs].sort((a, b) =>
+      (a.domain || '').localeCompare(b.domain || '')
+    )
+
     // Phase 4: Interference assessment
     onFragment('\n\n⬡ Quantum assessing interference patterns across domains...')
-    const filteredFindings = await synthesisCall1(allSpecialistOutputs)
+    const filteredFindings = await synthesisCall1(sortedOutputs)
     const constructiveCount = filteredFindings.filter(f => f.supportingDomains?.length >= 2).length
     const suppressedCount = Math.max(0, totalFindings + anomalistCount - filteredFindings.length)
     if (constructiveCount > 0) {
@@ -192,24 +196,9 @@ export async function runQuantumPipeline(claims, onFragment, onLeadReady, sessio
       onLeadReady(leads[i], i)
     }
 
-    // Phase 6: Store specialist outputs and trigger auditor (async, non-blocking)
+    // Phase 6: Store specialist outputs (Assessor now triggered from App.jsx on navigation)
     if (sessionId) {
-      await logSpecialistOutputs(sessionId, allSpecialistOutputs)
-
-      // Auditor runs 5 seconds after session starts, fully async
-      setTimeout(async () => {
-        try {
-          const session = await getSessionById(sessionId)
-          if (session && !session.isDemo) {
-            const findings = await runAuditor(session, allSpecialistOutputs)
-            if (findings) {
-              await logAuditorFindings(sessionId, findings)
-            }
-          }
-        } catch (err) {
-          console.error('Auditor error:', err)
-        }
-      }, 5000)
+      await logSpecialistOutputs(sessionId, sortedOutputs)
     }
 
     return leads
@@ -234,13 +223,29 @@ export async function runQuantumPipeline(claims, onFragment, onLeadReady, sessio
 
 // ── UNCHANGED: Chat in investigation workspace ────────────────────────────────
 export async function chatWithQuantum({ lead, claims, messages, userMessage, uploadedDocText, onChunk }) {
-  const relevantClaims = claims.filter(c =>
-    c.providerName?.includes(lead.provider?.split(' ').slice(-1)[0] || '') ||
-    c.groupName?.includes((lead.entity || '').split(' ')[0]) ||
-    (lead.detectionClass === 'Member Utilization' && c.memberId === 'MBR-DavidR') ||
-    (lead.detectionClass === 'Risk Integrity' && c.planType === 'Medicare Advantage') ||
-    (lead.detectionClass === 'Charge Integrity' && c.facilityType === 'Hospital ED')
-  ).slice(0, 15)
+  // Filter claims by lead.claimIds if available, otherwise use heuristic matching
+  let relevantClaims = []
+
+  if (lead.claimIds && lead.claimIds.length > 0) {
+    // Primary method: filter by claim IDs in the lead
+    const claimIdSet = new Set(lead.claimIds)
+    relevantClaims = claims.filter(c =>
+      claimIdSet.has(c.claimId) ||
+      claimIdSet.has(c["Claim Number"]) ||
+      claimIdSet.has(c.id)
+    )
+  }
+
+  // Fallback: heuristic matching if no claimIds or no matches found
+  if (relevantClaims.length === 0) {
+    relevantClaims = claims.filter(c =>
+      c.providerName?.includes(lead.provider?.split(' ').slice(-1)[0] || '') ||
+      c.groupName?.includes((lead.entity || '').split(' ')[0]) ||
+      (lead.detectionClass === 'Member Utilization' && c.memberId === 'MBR-DavidR') ||
+      (lead.detectionClass === 'Risk Integrity' && c.planType === 'Medicare Advantage') ||
+      (lead.detectionClass === 'Charge Integrity' && c.facilityType === 'Hospital ED')
+    ).slice(0, 15)
+  }
 
   const docContext = uploadedDocText
     ? `\n\nINVESTIGATOR HAS UPLOADED A DOCUMENT:\n${uploadedDocText}\n\nProcess this document. Update your assessment explicitly — state what changed and what didn't. If it resolves the routing uncertainty, say what the new routing is and why. If Meridian claims are now explained, say so and identify what remains unexplained for non-Meridian claims.`

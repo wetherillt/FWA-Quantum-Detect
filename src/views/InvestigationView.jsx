@@ -147,9 +147,9 @@ function ClaimCard({ claim, lead, isOutlier }) {
 
   // Handle both demo and CSV formats for amounts
   const labBilledAmount = claim.labBilled || claim.lab?.billed || 0
-  const billedAmount = claim.billedAmount || claim.billed || 0
-  const allowedAmount = claim.allowedAmount || claim.allowed || 0
-  const paidAmount = claim.paidAmount || claim.paid || 0
+  const billedAmount = claim.billedAmount || claim.billed || parseFloat(claim["Claim Billed Amount"]) || 0
+  const allowedAmount = claim.allowedAmount || claim.allowed || parseFloat(claim["Claim Allowed Amount"]) || 0
+  const paidAmount = claim.paidAmount || claim.paid || parseFloat(claim["Claim Paid Amount"]) || 0
 
   const flags = []
   if (labBilledAmount > 100) flags.push({ label:`CPT ${claim.labCode || claim.lab?.code} billed`, value:`$${labBilledAmount}`, issue:'CMS benchmark: $18–$42' })
@@ -169,8 +169,8 @@ function ClaimCard({ claim, lead, isOutlier }) {
         <div style={{ display:'flex', justifyContent:'space-between', alignItems:'flex-start' }}>
           <div style={{ flex:1, minWidth:0 }}>
             <div style={{ fontSize:9, fontFamily:'var(--font-mono)', color:'rgba(238,242,255,0.65)', marginBottom:2 }}>{getClaimId(claim)}</div>
-            <div style={{ fontSize:12, fontWeight:600, color:'rgba(238,242,255,0.9)', marginBottom:1 }}>{claim.memberName || claim.name} · {claim.memberAge || claim.age}{claim.memberSex || claim.sex} · {claim.serviceDate || claim.dt}</div>
-            <div style={{ fontSize:11, color:'rgba(238,242,255,0.70)' }}>{claim.providerName || claim.prov} · CPT {claim.procedureCode || claim.cpt}{(claim.modifier || claim.mod)?`-${claim.modifier || claim.mod}`:''}</div>
+            <div style={{ fontSize:12, fontWeight:600, color:'rgba(238,242,255,0.9)', marginBottom:1 }}>{claim.memberName || claim.name || `Member-${claim["Member Key"]}`} · {claim.memberAge || claim.age || ''}{claim.memberSex || claim.sex || ''} · {claim.serviceDate || claim.dt || claim["Service From Date Set"]}</div>
+            <div style={{ fontSize:11, color:'rgba(238,242,255,0.70)' }}>{claim.providerName || claim.prov || claim["Provider Name"]} · CPT {claim.procedureCode || claim.cpt || (claim["Health Service Code Set"] ? String(claim["Health Service Code Set"]).split(',')[0].trim() : '')}{(claim.modifier || claim.mod || (claim["Modifier 1 Set"] ? String(claim["Modifier 1 Set"]).split(',')[0].trim() : ''))?`-${claim.modifier || claim.mod || String(claim["Modifier 1 Set"] || '').split(',')[0].trim()}`:''}</div>
           </div>
           <div style={{ textAlign:'right', flexShrink:0, marginLeft:12 }}>
             <div style={{ fontSize:14, fontWeight:800, fontFamily:'var(--font-mono)', color:flags.length>0?'var(--red)':'rgba(238,242,255,0.7)', lineHeight:1 }}>${billedAmount?.toLocaleString()}</div>
@@ -192,10 +192,10 @@ function ClaimCard({ claim, lead, isOutlier }) {
         <div style={{ borderTop:'1px solid rgba(255,255,255,0.06)', padding:'10px 12px' }}>
           <div style={{ display:'grid', gridTemplateColumns:'1fr 1fr', gap:6, marginBottom:8 }}>
             {[
-              {l:'Primary Dx',v:claim.primaryDx || claim.dx1},
-              {l:'Secondary Dx',v:claim.secondaryDx || claim.dx2 || '—'},
-              {l:'Revenue Code',v:claim.revenueCode || claim.rev},
-              {l:'Plan Type',v:claim.planType || claim.plan},
+              {l:'Primary Dx',v:claim.primaryDx || claim.dx1 || (claim["Claim Diagnosis Codes"] ? String(claim["Claim Diagnosis Codes"]).split(',')[0].trim() : '—')},
+              {l:'Secondary Dx',v:claim.secondaryDx || claim.dx2 || (claim["Claim Diagnosis Codes"] ? String(claim["Claim Diagnosis Codes"]).split(',')[1]?.trim() : '') || '—'},
+              {l:'Revenue Code',v:claim.revenueCode || claim.rev || (claim["Revenue Code Set"] ? String(claim["Revenue Code Set"]).split(',')[0].trim() : '—')},
+              {l:'Plan Type',v:claim.planType || claim.plan || claim["Fund Type"] || '—'},
               {l:'Employer',v:claim.employerGroup || claim.employer || '—'},
               {l:'Auth Status',v:claim.authStatus || '—'},
               {l:'Allowed',v:`$${allowedAmount?.toLocaleString()}`},

@@ -5,16 +5,30 @@ const API_URL = 'http://localhost:3001/api/anthropic'
 const MODEL = 'claude-sonnet-4-20250514'
 
 async function streamCall({ system, userContent, maxTokens = 2000 }) {
-  const res = await fetch(API_URL, {
-    method: 'POST',
-    headers: {
-      'Content-Type': 'application/json',
-    },
-    body: JSON.stringify({
-      model: MODEL, max_tokens: maxTokens, stream: false,
-      system, messages: [{ role: 'user', content: userContent }],
-    }),
-  })
+  const makeRequest = async () => {
+    const res = await fetch(API_URL, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+      },
+      body: JSON.stringify({
+        model: MODEL, max_tokens: maxTokens, stream: false, temperature: 0,
+        system, messages: [{ role: 'user', content: userContent }],
+      }),
+    })
+    return res
+  }
+
+  // First attempt
+  let res = await makeRequest()
+
+  // If 529 overloaded, wait 10 seconds and retry once
+  if (res.status === 529) {
+    console.log('API overloaded (529), waiting 10 seconds before retry...')
+    await new Promise(resolve => setTimeout(resolve, 10000))
+    res = await makeRequest()
+  }
+
   if (!res.ok) throw new Error(`API error ${res.status}: ${await res.text()}`)
   const data = await res.json()
   return data.content[0].text

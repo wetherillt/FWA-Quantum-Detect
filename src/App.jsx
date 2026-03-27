@@ -1,11 +1,12 @@
-import { useState, useEffect } from 'react'
+import { useState, useEffect, useRef } from 'react'
 import UploadView from './views/UploadView'
 import ReasoningView from './views/ReasoningView'
 import LeadSurfaceView from './views/LeadSurfaceView'
 import InvestigationView from './views/InvestigationView'
 import ExecView from './views/ExecView'
 import AdminView from './views/AdminView'
-import { generateSessionId, logSessionStart, ensureDemoSessions } from './utils/sessionLogger'
+import { generateSessionId, logSessionStart, ensureDemoSessions, getSessionById, getSpecialistOutputs, logAssessorOutput } from './utils/sessionLogger'
+import { runAssessor } from './utils/auditor/assessorRunner'
 
 export default function App() {
   const [screen, setScreen] = useState('upload')
@@ -13,6 +14,8 @@ export default function App() {
   const [leads, setLeads] = useState([])
   const [activeLead, setActiveLead] = useState(null)
   const [sessionId] = useState(() => generateSessionId())
+  const assessorRan = useRef(false)
+  const assessorTimer = useRef(null)
 
   const go = (s) => setScreen(s)
 
@@ -22,8 +25,39 @@ export default function App() {
   useEffect(() => {
     if (leads.length > 0 && claims.length > 0) {
       logSessionStart(sessionId, claims.length, leads).catch(() => {})
+
+      // Set 5-second timer to run assessor if user doesn't investigate any leads
+      assessorTimer.current = setTimeout(() => {
+        runAssessorIfNeeded()
+      }, 5000)
     }
   }, [leads])
+
+  // Run assessor once per session
+  const runAssessorIfNeeded = async () => {
+    if (assessorRan.current) return
+    assessorRan.current = true
+
+    try {
+      const session = await getSessionById(sessionId)
+      const specialistOutputs = await getSpecialistOutputs(sessionId)
+      if (session && !session.isDemo && specialistOutputs) {
+        const findings = await runAssessor(session, specialistOutputs)
+        if (findings) {
+          await logAssessorOutput(sessionId, findings)
+        }
+      }
+    } catch (err) {
+      console.error('Assessor error:', err)
+    }
+  }
+
+  // Cleanup timer on unmount
+  useEffect(() => {
+    return () => {
+      if (assessorTimer.current) clearTimeout(assessorTimer.current)
+    }
+  }, [])
 
   if (screen === 'upload')
     return <UploadView onStart={(c) => { setClaims(c); go('reasoning') }} />
@@ -48,7 +82,16 @@ export default function App() {
         lead={activeLead}
         claims={claims}
         sessionId={sessionId}
-        onBack={() => go('leads')}
+        onBack={() => {
+          // Clear 5-second timer if it's still pending
+          if (assessorTimer.current) {
+            clearTimeout(assessorTimer.current)
+            assessorTimer.current = null
+          }
+          // Run assessor before navigating back
+          runAssessorIfNeeded()
+          go('leads')
+        }}
       />
     )
 

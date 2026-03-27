@@ -22,16 +22,30 @@ const API_URL = 'http://localhost:3001/api/anthropic'
 const MODEL = 'claude-sonnet-4-20250514'
 
 async function streamCall({ system, userContent, maxTokens = 2000 }) {
-  const res = await fetch(API_URL, {
-    method: 'POST',
-    headers: {
-      'Content-Type': 'application/json',
-    },
-    body: JSON.stringify({
-      model: MODEL, max_tokens: maxTokens, stream: false,
-      system, messages: [{ role: 'user', content: userContent }],
-    }),
-  })
+  const makeRequest = async () => {
+    const res = await fetch(API_URL, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+      },
+      body: JSON.stringify({
+        model: MODEL, max_tokens: maxTokens, stream: false, temperature: 0,
+        system, messages: [{ role: 'user', content: userContent }],
+      }),
+    })
+    return res
+  }
+
+  // First attempt
+  let res = await makeRequest()
+
+  // If 529 overloaded, wait 10 seconds and retry once
+  if (res.status === 529) {
+    console.log('API overloaded (529), waiting 10 seconds before retry...')
+    await new Promise(resolve => setTimeout(resolve, 10000))
+    res = await makeRequest()
+  }
+
   if (!res.ok) throw new Error(`API error ${res.status}: ${await res.text()}`)
   const data = await res.json()
   return data.content[0].text
@@ -48,9 +62,26 @@ function safeParseJSON(text) {
 // Filter standing context for specific specialist
 function getStandingContextForSpecialist(standingContext, specialistName) {
   if (!standingContext || standingContext.length === 0) return ''
-  const relevant = standingContext.filter(sc =>
-    sc.status === 'ACTIVE' && (sc.specialist === specialistName || sc.specialist === null)
-  )
+
+  const now = new Date()
+  const relevant = standingContext.filter(sc => {
+    // Check if active and applies to this specialist
+    if (sc.status !== 'ACTIVE') return false
+    if (sc.specialist !== specialistName && sc.specialist !== null) return false
+
+    // Check if expired (reviewDate is in the past)
+    if (sc.reviewDate) {
+      const reviewDate = new Date(sc.reviewDate)
+      if (reviewDate < now) {
+        const daysOverdue = Math.ceil((now - reviewDate) / (24 * 60 * 60 * 1000))
+        console.log(`Skipping expired standing context: ${sc.id} (expired ${daysOverdue} days ago)`)
+        return false
+      }
+    }
+
+    return true
+  })
+
   if (relevant.length === 0) return ''
   return `\n\nSTANDING CONTEXT (admin-approved learning from prior sessions):\n${relevant.map(s => `- ${s.text}`).join('\n')}\n`
 }
@@ -75,6 +106,8 @@ async function callSpecialist(identity, kb, claims, standingContext, specialistN
 
 CLAIMS DATA:
 ${JSON.stringify(compressed)}
+
+Reference specific claim IDs in your findings. Findings without specific claim IDs will be deprioritized in synthesis. Always anchor your findings to the actual data.
 
 Return findings in JSON format as specified in your identity. If you find no anomalies in your domain, return empty findings array.`
 
@@ -104,15 +137,31 @@ export async function runSpecialists1to7(claims, standingContext, onProgress) {
     { name: 'The Member Advocate', kb: getMemberKB(), identity: MEMBER_IDENTITY, claims: top200 },
   ]
 
-  // Trigger all 7 in parallel with timeout protection
+  // Trigger all 7 with 500ms stagger to reduce API burst load (3 seconds total)
   const results = await Promise.allSettled(
-    specialists.map(async (spec) => {
+    specialists.map(async (spec, idx) => {
+      // Stagger launches: 0ms, 500ms, 1000ms, 1500ms, 2000ms, 2500ms, 3000ms
+      if (idx > 0) {
+        await new Promise(resolve => setTimeout(resolve, idx * 500))
+      }
+
       try {
         const result = await withTimeout(
           callSpecialist(spec.identity, spec.kb, spec.claims, standingContext, spec.name),
           90000, // 90 seconds
           spec.name
         )
+
+        // Sort findings by magnitude then confidence for consistency
+        if (result.findings && Array.isArray(result.findings)) {
+          const magOrder = { STRONG: 0, MODERATE: 1, WEAK: 2 }
+          const confOrder = { HIGH: 0, MODERATE: 1, LOW: 2 }
+          result.findings = result.findings.sort((a, b) => {
+            const magDiff = (magOrder[a.magnitude] || 99) - (magOrder[b.magnitude] || 99)
+            const confDiff = (confOrder[a.confidence] || 99) - (confOrder[b.confidence] || 99)
+            return magDiff || confDiff
+          })
+        }
 
         // Real-time completion update
         const findingsCount = result.findings?.length || 0

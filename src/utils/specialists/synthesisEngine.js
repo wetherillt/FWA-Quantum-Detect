@@ -4,16 +4,30 @@ const API_URL = 'http://localhost:3001/api/anthropic'
 const MODEL = 'claude-sonnet-4-20250514'
 
 async function streamCall({ system, userContent, maxTokens = 3500 }) {
-  const res = await fetch(API_URL, {
-    method: 'POST',
-    headers: {
-      'Content-Type': 'application/json',
-    },
-    body: JSON.stringify({
-      model: MODEL, max_tokens: maxTokens, stream: false,
-      system, messages: [{ role: 'user', content: userContent }],
-    }),
-  })
+  const makeRequest = async () => {
+    const res = await fetch(API_URL, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+      },
+      body: JSON.stringify({
+        model: MODEL, max_tokens: maxTokens, stream: false, temperature: 0,
+        system, messages: [{ role: 'user', content: userContent }],
+      }),
+    })
+    return res
+  }
+
+  // First attempt
+  let res = await makeRequest()
+
+  // If 529 overloaded, wait 10 seconds and retry once
+  if (res.status === 529) {
+    console.log('API overloaded (529), waiting 10 seconds before retry...')
+    await new Promise(resolve => setTimeout(resolve, 10000))
+    res = await makeRequest()
+  }
+
   if (!res.ok) throw new Error(`API error ${res.status}: ${await res.text()}`)
   const data = await res.json()
   return data.content[0].text
@@ -46,6 +60,14 @@ Apply these rules:
 
 4. ANOMALIST PROMOTION: If Anomalist finding connects patterns from ≥2 specialists, promote to MODERATE confidence.
 
+Before generating output, apply these three reasoning tests:
+
+Step 1 — Causal coherence test: For each group of findings that co-occur on the same provider or member, ask explicitly: is there a single mechanism that explains all of these findings simultaneously? State the mechanism if yes. If no single mechanism exists, treat them as separate leads, not one combined lead.
+
+Step 2 — Devil's advocate: For each finding that survives the causal coherence test, state the single most charitable legitimate explanation the available data cannot rule out. If a charitable explanation exists and cannot be ruled out, cap confidence at MODERATE and document the alternative in the suppressedAlternatives field. If no charitable explanation exists, HIGH confidence is permitted.
+
+Step 3 — Confidence ceiling rule: Combined confidence across multiple specialists cannot exceed the confidence level of the single strongest specialist finding, unless the causal mechanism documented in Step 1 specifically explains why the combination is more reliable than any single component.
+
 Return JSON:
 {
   "filteredFindings": [{
@@ -69,6 +91,21 @@ Return ranked array (STRONG magnitude first, then MODERATE, then WEAK). Target o
     return parsed?.filteredFindings || []
   } catch (err) {
     console.error('Synthesis Call 1 failed:', err)
+
+    // If 529 overloaded, wait 15 seconds and retry once
+    if (err.message && err.message.includes('529')) {
+      console.log('Synthesis Call 1 overloaded (529), waiting 15 seconds before retry...')
+      try {
+        await new Promise(resolve => setTimeout(resolve, 15000))
+        const text = await streamCall({ system, userContent, maxTokens: 3000 })
+        const parsed = safeParseJSON(text)
+        return parsed?.filteredFindings || []
+      } catch (retryErr) {
+        console.error('Synthesis Call 1 retry failed:', retryErr)
+        return []
+      }
+    }
+
     return []
   }
 }
@@ -80,6 +117,8 @@ export async function synthesisCall2(filteredFindings, claims) {
   const system = `You are Quantum — the investigative intelligence in Machinify Detect. You have reviewed findings from 8 specialist agents and assessed interference patterns. Now write the opening briefs in YOUR voice — one coherent investigator perspective.
 
 CONTEXT: You are analyzing real commercial health plan claims data from a live payer system. These are not test scenarios or fabricated examples. Apply your full analytical rigor. Flag anything that warrants investigation regardless of magnitude. Do not default to "insufficient data" — reason from what you have and state your uncertainty explicitly.
+
+CONSISTENCY RULE: When multiple findings have equal interference scores, always rank by financial exposure descending. When exposure is equal, rank by number of supporting specialist domains descending. Apply this ranking consistently — do not vary the order based on narrative preference.
 
 FULL KNOWLEDGE BASE:
 ${Object.values(kb).join('\n\n')}
@@ -148,6 +187,21 @@ CRITICAL: claimIds must contain ACTUAL claim IDs from the dataset. dataGaps must
     return parsed?.leads || []
   } catch (err) {
     console.error('Synthesis Call 2 failed:', err)
+
+    // If 529 overloaded, wait 15 seconds and retry once
+    if (err.message && err.message.includes('529')) {
+      console.log('Synthesis Call 2 overloaded (529), waiting 15 seconds before retry...')
+      try {
+        await new Promise(resolve => setTimeout(resolve, 15000))
+        const text = await streamCall({ system, userContent, maxTokens: 5000 })
+        const parsed = safeParseJSON(text)
+        return parsed?.leads || []
+      } catch (retryErr) {
+        console.error('Synthesis Call 2 retry failed:', retryErr)
+        return []
+      }
+    }
+
     return []
   }
 }
